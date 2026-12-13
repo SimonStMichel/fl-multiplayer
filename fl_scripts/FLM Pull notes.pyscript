@@ -1,0 +1,56 @@
+# FL Multiplayer: replace the notes in this piano roll with the room's version.
+#
+# Run it from the piano roll's script menu (Tools > Scripting). It loads the
+# latest notes anyone pushed for the pattern and channel you're on.
+#
+# The folder below is filled in by "flm_bridge.py install".
+import flpianoroll as flp
+
+EXCHANGE = r"__FLM_EXCHANGE__"
+FIELDS = ("number", "time", "length", "velocity", "pan", "release",
+          "color", "fcut", "fres", "pitchofs", "slide", "porta")
+INTS = ("number", "time", "length", "color", "pitchofs")
+BOOLS = ("slide", "porta")
+
+
+def createDialog():
+    form = flp.ScriptDialog("FL Multiplayer: Pull notes",
+                            "Replaces the notes in this piano roll with the latest\r\n"
+                            "version pushed by someone in the room.")
+    return form
+
+
+def apply(form):
+    try:
+        with open(EXCHANGE + "/pull.txt", "r") as fh:
+            lines = fh.read().splitlines()
+    except Exception:
+        flp.Utils.ShowMessage("Nothing to pull yet for this pattern and channel.")
+        return
+    if not lines or lines[-1] != "end":
+        flp.Utils.ShowMessage("The bridge is still writing; try again in a second.")
+        return
+    header = lines[0].split("\t")
+    if header[0] == "none":
+        flp.Utils.ShowMessage("Nobody has pushed notes for this pattern and channel yet.")
+        return
+    scale = flp.score.PPQ / float(header[1])
+    s = flp.score
+    s.clearNotes(True)
+    count = 0
+    for line in lines[1:-1]:
+        vals = line.split("\t")
+        n = flp.Note()
+        for f, v in zip(FIELDS, vals):
+            if f in INTS:
+                x = int(float(v))
+                if f in ("time", "length"):
+                    x = int(round(x * scale))
+                setattr(n, f, x)
+            elif f in BOOLS:
+                setattr(n, f, v.strip() in ("1", "True"))
+            else:
+                setattr(n, f, float(v))
+        s.addNote(n)
+        count += 1
+    flp.Utils.ShowMessage("Loaded %d notes from %s." % (count, header[2] if len(header) > 2 else "the room"))

@@ -1,0 +1,37 @@
+# FL Multiplayer: send the notes in this piano roll to everyone.
+#
+# Run it from the piano roll's script menu (Tools > Scripting) after editing.
+# It writes the notes to a file that the FL Multiplayer bridge picks up and
+# sends to the room, tagged with the pattern and channel you're on.
+#
+# The folder below is filled in by "flm_bridge.py install".
+import flpianoroll as flp
+
+EXCHANGE = r"__FLM_EXCHANGE__"
+FIELDS = ("number", "time", "length", "velocity", "pan", "release",
+          "color", "fcut", "fres", "pitchofs", "slide", "porta")
+
+
+def createDialog():
+    form = flp.ScriptDialog("FL Multiplayer: Push notes",
+                            "Sends all notes in this piano roll to your collaborators.\r\n"
+                            "They get them with 'FLM Pull notes'.")
+    return form
+
+
+def apply(form):
+    s = flp.score
+    lines = ["ppq\t%d" % s.PPQ]
+    for i in range(s.noteCount):
+        n = s.getNote(i)
+        vals = []
+        for f in FIELDS:
+            v = getattr(n, f)
+            if isinstance(v, bool):
+                v = 1 if v else 0
+            vals.append(repr(v))
+        lines.append("\t".join(vals))
+    lines.append("end")
+    with open(EXCHANGE + "/push.txt", "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    flp.Utils.ShowMessage("Sent %d notes to the room." % s.noteCount)

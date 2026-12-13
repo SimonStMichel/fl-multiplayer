@@ -1,0 +1,192 @@
+"""End-to-end tests: real relay server, real bridges, two simulated FL Studios."""
+
+import asyncio
+import os
+import socket
+import sys
+
+import pytest
+import websockets
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, os.path.join(ROOT, "bridge"))
+sys.path.insert(0, os.path.join(ROOT, "server"))
+sys.path.insert(0, os.path.dirname(__file__))
+
+import flm_bridge  # noqa: E402
+import flm_server  # noqa: E402
+from fake_fl import FakeFL  # noqa: E402
+from protocol import SysexCodec  # noqa: E402
+
+
+server_ports = []
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class Peer:
+    def __init__(self, name, home, **fl_kwargs):
+        self.fl = FakeFL(**fl_kwargs)
+        self.bridge = flm_bridge.Bridge(self.fl.sysex_in, home=home, name=name)
+        self.name = name
+        self.task = None
+
+    async def pump(self):
+        self.fl.idle()
+        for msg in self.fl.take_sent():
+            await self.bridge.on_fl_sysex(msg)
+        await self.bridge.check_push()
+
+
+async def settle(peers, rounds=30):
+    for _ in range(rounds):
+        for p in peers:
+            await p.pump()
+        await asyncio.sleep(0.01)
+
+
+@pytest.fixture
+def run(tmp_path):
+    def runner(coro_fn):
+        async def main():
+            port = free_port()
+            server_ports[:] = [port]
+            server = flm_server.Server(data_dir=str(tmp_path / "rooms"))
+            async with websockets.serve(server.handler, "127.0.0.1", port):
+                peers = []
+
+                async def join(name, **kw):
+                    p = Peer(name, str(tmp_path / name), **kw)
+                    p.task = asyncio.create_task(flm_bridge.connect_loop(
+                        p.bridge, "ws://127.0.0.1:%d" % port, "jam", "pw", name, retry=0.1))
+                    p.fl.script.OnInit()
+                    peers.append(p)
+                    await settle(peers)
+                    return p
+
+                try:
+                    await coro_fn(join, lambda: settle(peers), server)
+                finally:
+                    for p in peers:
+                        p.task.cancel()
+        asyncio.run(main())
+    return runner
+
+
+def test_codec_roundtrip_long_message():
+    c = SysexCodec()
+    text = "set\t" + "x" * 1000
+    msgs = c.encode(text)
+    assert len(msgs) > 1
+    assert all(b < 0x80 for m in msgs for b in m[1:-1])
+    out = None
+    d = SysexCodec()
+    for m in msgs:
+        out = d.decode(m) or out
+    assert out == text
+
+
+def test_first_person_publishes_and_joiner_adopts(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        a.fl.tracks[2]["vol"] = 0.5
+        a.fl.tempo = 128000
+        await settle()  # A's edits after linking reach the server
+        b = await join("B")
+        await settle()
+        assert b.fl.tracks[2]["vol"] == 0.5
+        assert b.fl.tempo == 128000
+        # B's values that A never changed still come from A's publish
+        assert b.fl.channels[1]["name"] == "Chan 1"
+    run(body)
+
+
+def test_live_edits_both_ways(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        a.fl.tracks[1]["pan"] = -0.3
+        b.fl.channels[2]["vol"] = 0.33
+        b.fl.patterns[2]["name"] = "Drop"
+        a.fl.fx_plugins[(1, 0)]["params"][3] = 0.9
+        await settle()
+        assert b.fl.tracks[1]["pan"] == -0.3
+        assert a.fl.channels[2]["vol"] == 0.33
+        assert a.fl.patterns[2]["name"] == "Drop"
+        assert b.fl.fx_plugins[(1, 0)]["params"][3] == 0.9
+    run(body)
+
+
+def test_simultaneous_edits_converge(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        a.fl.tracks[0]["vol"] = 0.1
+        b.fl.tracks[0]["vol"] = 0.9
+        for _ in range(3):
+            await settle()
+        assert a.fl.tracks[0]["vol"] == b.fl.tracks[0]["vol"]
+        room = server.rooms["jam"]
+        assert float(room.state["mix.vol.0"][0]) == a.fl.tracks[0]["vol"]
+    run(body)
+
+
+def test_plugin_params_skip_when_plugin_differs(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        b.fl.ch_plugins[0]["name"] = "Sytrus"  # B has a different synth on channel 0
+        await settle()
+        a.fl.ch_plugins[0]["params"][1] = 0.77
+        await settle()
+        assert b.fl.ch_plugins[0]["params"][1] == 0.5
+    run(body)
+
+
+def test_notes_push_and_pull(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        push = os.path.join(a.bridge.exchange, "push.txt")
+        with open(push, "w") as fh:
+            fh.write("ppq\t96\n60\t0\t48\t0.8\t0.0\t0.5\t0\t0.5\t0.5\t0\t0\t0\n64\t48\t48\t0.8\t0.0\t0.5\t0\t0.5\t0.5\t0\t0\t0\nend\n")
+        await settle()
+        assert not os.path.exists(push)
+        with open(os.path.join(b.bridge.exchange, "pull.txt")) as fh:
+            pulled = fh.read().splitlines()
+        assert pulled[0].startswith("from\t96\tA")
+        assert len(pulled) == 4 and pulled[-1] == "end"
+        # B switches to another channel: nothing pushed there yet
+        b.fl.selected_channel = 2
+        await settle()
+        with open(os.path.join(b.bridge.exchange, "pull.txt")) as fh:
+            assert fh.read().startswith("none")
+    run(body)
+
+
+def test_room_survives_server_restart_state(run, tmp_path):
+    async def body(join, settle, server):
+        a = await join("A")
+        a.fl.tracks[3]["name"] = "Bass bus"
+        await settle()
+        server.save_dirty()
+    run(body)
+    again = flm_server.Server(data_dir=str(tmp_path / "rooms"))
+    assert again.rooms["jam"].state["mix.name.3"][0] == "Bass bus"
+
+
+def test_wrong_password_rejected(run):
+    async def body(join, settle, server):
+        await join("A")
+        port = next(iter(server_ports))
+        async with websockets.connect("ws://127.0.0.1:%d" % port) as ws:
+            await ws.send('{"t": "join", "room": "jam", "password": "nope", "name": "X"}')
+            reply = await ws.recv()
+        assert "wrong password" in reply
+    run(body)
