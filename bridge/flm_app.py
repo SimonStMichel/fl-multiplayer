@@ -25,6 +25,17 @@ from flm_bridge import DEFAULT_HOME, FROM_FL, TO_FL, Bridge, MidiLink, fl_settin
 APP_NAME = "FL Multiplayer"
 SETTINGS = os.path.join(DEFAULT_HOME, "settings.json")
 LOOPMIDI_URL = "https://www.tobias-erichsen.de/software/loopmidi.html"
+LOOPMIDI_PATHS = [
+    os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "Tobias Erichsen", "loopMIDI", "loopMIDI.exe"),
+    os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Tobias Erichsen", "loopMIDI", "loopMIDI.exe"),
+]
+
+
+def find_loopmidi():
+    for path in LOOPMIDI_PATHS:
+        if os.path.exists(path):
+            return path
+    return None
 IS_WIN = platform.system() == "Windows"
 IS_MAC = platform.system() == "Darwin"
 
@@ -126,6 +137,8 @@ class App:
         self.open_link()
         self.refresh_checks()
         root.after(100, self.drain)
+        if IS_WIN and not self.ports_ok:
+            root.after(600, self.loopmidi_wizard)
         root.protocol("WM_DELETE_WINDOW", self.quit)
 
     # -- screens ---------------------------------------------------------------
@@ -148,7 +161,7 @@ class App:
         self.scripts_btn.grid(row=0, column=1, sticky="e")
         self.ports_label = ttk.Label(checks, text="", wraplength=300)
         self.ports_label.grid(row=1, column=0, sticky="w", pady=(6, 0))
-        self.ports_btn = ttk.Button(checks, text="Get loopMIDI", command=lambda: webbrowser.open(LOOPMIDI_URL))
+        self.ports_btn = ttk.Button(checks, text="Set up MIDI link...", command=self.loopmidi_wizard)
         self.ports_btn.grid(row=1, column=1, sticky="e", pady=(6, 0))
         ttk.Button(checks, text="Check again", command=self.refresh_checks).grid(row=2, column=1, sticky="e", pady=(6, 0))
         ttk.Button(checks, text="First-time FL setup (2 min)", command=self.show_guide).grid(
@@ -252,6 +265,88 @@ class App:
             self.ports_btn.grid_remove()
         else:
             self.ports_btn.grid()
+
+    def loopmidi_wizard(self):
+        """Walks Windows users through installing loopMIDI and making the two ports."""
+        if getattr(self, "wizard", None) is not None and self.wizard.winfo_exists():
+            self.wizard.lift()
+            return
+        win = self.wizard = tk.Toplevel(self.root)
+        win.title("Set up the MIDI link")
+        f = ttk.Frame(win, padding=16)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="One-time setup: the MIDI link", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(f, wraplength=420, text="FL Multiplayer talks to FL Studio through a free tool called "
+                  "loopMIDI. This takes about a minute and you only do it once.").pack(anchor="w", pady=(4, 12))
+
+        step1 = ttk.LabelFrame(f, text="1. Install loopMIDI", padding=8)
+        step1.pack(fill="x")
+        s1 = ttk.Label(step1, wraplength=400)
+        s1.pack(anchor="w")
+        row1 = ttk.Frame(step1)
+        row1.pack(fill="x", pady=(6, 0))
+        ttk.Button(row1, text="Download loopMIDI", command=lambda: webbrowser.open(LOOPMIDI_URL)).pack(side="left")
+        open_btn = ttk.Button(row1, text="Open loopMIDI", command=self.launch_loopmidi)
+        open_btn.pack(side="left", padx=6)
+
+        step2 = ttk.LabelFrame(f, text="2. Make two ports in loopMIDI", padding=8)
+        step2.pack(fill="x", pady=(10, 0))
+        ttk.Label(step2, wraplength=400, text="In loopMIDI, paste each name into the 'New port-name' box "
+                  "at the bottom and click the + button.").pack(anchor="w")
+        port_labels = {}
+        for name in (TO_FL, FROM_FL):
+            row = ttk.Frame(step2)
+            row.pack(fill="x", pady=(6, 0))
+            port_labels[name] = ttk.Label(row, text="○  " + name, width=24)
+            port_labels[name].pack(side="left")
+            ttk.Button(row, text="Copy name", command=lambda n=name: self.copy_text(n)).pack(side="left")
+
+        step3 = ttk.LabelFrame(f, text="3. Keep loopMIDI running", padding=8)
+        step3.pack(fill="x", pady=(10, 0))
+        ttk.Label(step3, wraplength=400, text="Tip: right-click loopMIDI's icon near the clock and turn on "
+                  "'Autostart', so it's always there. Then restart FL Studio (or click 'Rescan devices' in "
+                  "its MIDI settings).").pack(anchor="w")
+
+        status = ttk.Label(f, text="", wraplength=420)
+        status.pack(anchor="w", pady=(12, 0))
+        ttk.Button(f, text="Close", command=win.destroy).pack(anchor="e", pady=(8, 0))
+
+        def poll():
+            if not win.winfo_exists():
+                return
+            installed = find_loopmidi() is not None
+            s1.config(text="✓ loopMIDI is installed." if installed else
+                      "Click Download, then run the installer with the default options.")
+            if installed:
+                open_btn.state(["!disabled"])
+            else:
+                open_btn.state(["disabled"])
+            try:
+                import mido
+                outs, ins = mido.get_output_names(), mido.get_input_names()
+            except Exception:
+                outs, ins = [], []
+            found = {TO_FL: any(x.startswith(TO_FL) for x in outs),
+                     FROM_FL: any(x.startswith(FROM_FL) for x in ins)}
+            for n, ok in found.items():
+                port_labels[n].config(text=("✓  " if ok else "○  ") + n)
+            if all(found.values()):
+                status.config(text="✓ All set! You can close this window.")
+                self.refresh_checks()
+                return
+            status.config(text="Waiting for the two ports... (this updates by itself)")
+            win.after(2000, poll)
+
+        poll()
+
+    def launch_loopmidi(self):
+        path = find_loopmidi()
+        if path:
+            subprocess.Popen([path])
+
+    def copy_text(self, text):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
 
     def show_guide(self):
         win = tk.Toplevel(self.root)

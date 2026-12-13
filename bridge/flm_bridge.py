@@ -286,7 +286,7 @@ def open_ports():
         for n in names:
             if n.startswith(want):
                 return n
-        raise SystemExit("Can't find the MIDI port '%s'. Create it in loopMIDI (see README). Ports seen: %s"
+        raise RuntimeError("Can't find the MIDI port '%s'. Create it in loopMIDI (see README). Ports seen: %s"
                          % (want, ", ".join(names) or "none"))
 
     out_port = mido.open_output(find(mido.get_output_names(), TO_FL))
