@@ -61,6 +61,30 @@ def read_guide():
     return "The setup guide is missing from this copy."
 
 
+def normalize_server(address):
+    """Turns what people type into a WebSocket URL.
+
+    Bare hosts with a port, IP addresses and localhost are plain ws:// (that's
+    what the server speaks); other bare host names are assumed to sit behind HTTPS.
+    """
+    address = address.strip().rstrip("/")
+    lower = address.lower()
+    if lower.startswith("http://"):
+        return "ws://" + address[7:]
+    if lower.startswith("https://"):
+        return "wss://" + address[8:]
+    if "://" in address:
+        return address
+    host = address.split("/")[0]
+    hostname = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    is_ip = hostname.replace(".", "").isdigit()
+    if ":" in host or is_ip or hostname in ("localhost", "127.0.0.1"):
+        if ":" not in host:
+            address += ":8765"
+        return "ws://" + address
+    return "wss://" + address
+
+
 def load_settings():
     try:
         with open(SETTINGS) as fh:
@@ -396,8 +420,7 @@ class App:
                 return
         self.settings.update(name=name[:24], server=server)
         save_settings(self.settings)
-        if "://" not in server:
-            server = "wss://" + server
+        server = normalize_server(server)
         self.code_label.config(text="..." if create else room.upper())
         self.clear_log()
         self.show(self.room)

@@ -383,7 +383,7 @@ async def connect_loop(bridge, url, room, password, name, retry=3, create=False,
     import websockets
     while True:
         try:
-            async with websockets.connect(url, max_size=256 * 1024 * 1024) as ws:
+            async with websockets.connect(url, max_size=256 * 1024 * 1024, open_timeout=10) as ws:
                 bridge.ws = ws
                 bridge.emit("server", True)
                 await ws.send(json.dumps({"t": "join", "room": room, "password": password, "name": name,
@@ -393,8 +393,14 @@ async def connect_loop(bridge, url, room, password, name, retry=3, create=False,
                     if bridge.room and create:
                         # Reconnect to the room we made, don't make another.
                         room, create = bridge.room, False
-        except (OSError, websockets.ConnectionClosed) as e:
-            say("Lost the server (%s). Retrying in %d s..." % (e, retry))
+        except (OSError, websockets.ConnectionClosed, websockets.InvalidURI, websockets.InvalidHandshake,
+                asyncio.TimeoutError) as e:
+            reason = str(e) or type(e).__name__
+            if url.startswith("wss://"):
+                reason += " (if this server has no HTTPS in front of it, use ws://ADDRESS:8765 instead)"
+            elif "refused" in reason.lower():
+                reason += " (is the server running, and is the port right?)"
+            bridge.note("Can't reach the server at %s: %s. Retrying in %d s..." % (url, reason, retry))
         bridge.ws = None
         bridge.welcomed = False
         bridge.synced = False
