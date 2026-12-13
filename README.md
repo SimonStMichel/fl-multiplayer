@@ -7,7 +7,8 @@ It only uses FL Studio's official scripting API (no code injection), so it shoul
 across FL updates. The price is that FL's API can't touch notes or the playlist in the background,
 so those sync in a different way (see "What syncs").
 
-> Status: prototype. The sync logic is tested against a simulated FL Studio, but it has **not yet
+> Status: prototype. The apps are unsigned, so Windows and macOS warn on first open.
+> The sync logic is tested against a simulated FL Studio, but it has **not yet
 > been run inside a real FL Studio**. Expect rough edges and keep backups.
 
 ## What syncs
@@ -37,55 +38,33 @@ FL Studio ── virtual MIDI port (SysEx) ── flm_bridge.py ── WebSocket
 FL's Python can't open network connections, so the controller script talks to the bridge over a
 virtual MIDI port, the same way hardware controllers talk to FL.
 
-## Setup (each person)
+## Getting started (no command line)
 
-1. Install Python 3.9 or newer, then in this folder:
-   `pip install -r requirements.txt`
-2. Install the FL scripts:
-   `python bridge/flm_bridge.py install`
-   (If FL's user data folder isn't in the default place, add
-   `--fl-settings "<path to ...\Image-Line\FL Studio\Settings>"`.)
-3. Virtual MIDI ports:
-   - **Windows:** install [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html) and create
-     two ports named exactly `FLM to FL` and `FLM from FL`.
-   - **macOS:** nothing to do. The bridge creates the ports itself, so **start the bridge before FL Studio**
-     (or re-open FL's MIDI settings after starting it).
-4. In FL Studio, open **Options > MIDI settings**:
-   - Input: select `FLM to FL`, enable it, set **Controller type** to **FL Multiplayer**, set **Port** to `10`.
-   - Output: select `FLM from FL`, set **Port** to `10` (the same number).
+1. Download the app for your computer from the latest build (Windows .zip or Mac .zip) and unzip it.
+2. Windows only: install loopMIDI and make two ports (the app links to it).
+3. Open **FL Multiplayer**, then FL Studio, and do the one-time FL MIDI setting
+   ([docs/first-time-setup.md](docs/first-time-setup.md), also inside the app).
+4. Type your name, click **Start a new room**, and send the code (like `ZEPHYR-ORBIT-42`) to friends.
+   They type it and click **Join**.
+5. Click **Share my project...** to send everyone the song; they get a pop-up to open it in FL.
+6. Make music. Knobs, faders and tempo move live. For notes, use **FLM Push notes** /
+   **FLM Pull notes** in the piano roll; the app shows a yellow alert when there's something to pull.
 
-## Hosting the server (one person, or any always-on machine)
+Someone has to run the room server once: see [docs/hosting.md](docs/hosting.md).
+
+## For developers
 
 ```
-python server/flm_server.py --port 8765 --data rooms
+pip install -r requirements.txt
+python bridge/flm_app.py                     # the app window
+python server/flm_server.py --port 8765      # a local room server
+python bridge/flm_bridge.py run --server ws://localhost:8765            # command-line bridge, new room
+python bridge/flm_bridge.py run --server ws://localhost:8765 --room ZEPHYR-ORBIT-42
 ```
 
-Others connect to `ws://<host IP>:8765`. On the same network use the LAN IP. Over the internet the
-easiest option is [Tailscale](https://tailscale.com) on every machine (use the host's Tailscale IP);
-otherwise forward TCP port 8765 on the host's router. Traffic is not encrypted; use Tailscale or put
-the server behind an HTTPS reverse proxy (then connect with `wss://`).
-
-## A session
-
-1. Everyone starts the bridge:
-   ```
-   python bridge/flm_bridge.py run --server ws://100.64.1.2:8765 --room jam --password secret --name Simon
-   ```
-2. The person whose project you'll use exports it with samples (**File > Export > Project data files**,
-   which makes a .zip), then types in their bridge window:
-   `share C:\path\to\Song.zip`
-   Everyone else types `get`, then opens the received file (saved in `Documents/FLMultiplayer/received`).
-3. The first person to connect to an empty room sends their values to the room; everyone after them
-   takes the room's values. If the project owner wasn't first, they type `publish` to make their
-   project the room's version.
-4. Make music. Knobs, faders, tempo and names move on everyone's screen.
-5. **Notes:** after editing a pattern, open its piano roll, run **Tools > Scripting > FLM Push notes**.
-   Others select the same pattern and channel, open the piano roll and run **FLM Pull notes**.
-   The bridge window tells them when there are new notes to pull.
-6. **Bigger changes** (new channels, plugins, playlist arrangement): the person who made them saves,
-   exports and `share`s again; others `get` and reopen; then that person types `publish`.
-
-Bridge commands: `share <file>`, `get`, `publish`, `resync`, `quit`.
+Command-line bridge commands: `share <file>`, `get`, `publish`, `resync`, `quit`.
+Apps for Windows and Mac are built by GitHub Actions (`.github/workflows/build-apps.yml`) on every
+push to `main`; tag `v0.1.0` etc. to publish a release.
 
 ## Limits
 

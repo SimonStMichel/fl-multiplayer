@@ -1,0 +1,26 @@
+# Deploy the room server on Fly.io (see docs/hosting.md):
+#   cd server && fly launch --copy-config --no-deploy && fly volumes create flm_data --size 1 && fly deploy
+app = "fl-multiplayer"
+primary_region = "yul"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  FLM_DATA = "/data"
+
+[[mounts]]
+  source = "flm_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

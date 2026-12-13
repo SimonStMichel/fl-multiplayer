@@ -1,0 +1,404 @@
+"""FL Multiplayer app: the window non-technical people use.
+
+Start a room or type a room code, click Join, and keep this window open next
+to FL Studio. Everything else (installing FL scripts, the MIDI link, the
+server connection, notes alerts, sharing the project) happens from here.
+"""
+
+import asyncio
+import json
+import os
+import platform
+import subprocess
+import sys
+import threading
+import tkinter as tk
+import webbrowser
+from tkinter import filedialog, messagebox, ttk
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import flm_bridge  # noqa: E402
+from flm_bridge import DEFAULT_HOME, FROM_FL, TO_FL, Bridge, MidiLink, fl_settings_dir, run_bridge  # noqa: E402
+
+APP_NAME = "FL Multiplayer"
+SETTINGS = os.path.join(DEFAULT_HOME, "settings.json")
+LOOPMIDI_URL = "https://www.tobias-erichsen.de/software/loopmidi.html"
+IS_WIN = platform.system() == "Windows"
+IS_MAC = platform.system() == "Darwin"
+
+
+def default_server():
+    """The room server baked into this build (written by the build), or empty."""
+    for base in (getattr(sys, "_MEIPASS", None), HERE):
+        if base:
+            path = os.path.join(base, "default_server.txt")
+            if os.path.exists(path):
+                with open(path) as fh:
+                    return fh.read().strip()
+    return ""
+
+
+def read_guide():
+    for base in (getattr(sys, "_MEIPASS", None), os.path.dirname(HERE)):
+        if base:
+            path = os.path.join(base, "docs", "first-time-setup.md")
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as fh:
+                    return fh.read().replace("**", "")
+    return "The setup guide is missing from this copy."
+
+
+def load_settings():
+    try:
+        with open(SETTINGS) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(data):
+    os.makedirs(DEFAULT_HOME, exist_ok=True)
+    with open(SETTINGS, "w") as fh:
+        json.dump(data, fh, indent=2)
+
+
+def open_with_system(path):
+    if IS_WIN:
+        os.startfile(path)  # noqa: S606 (opens with FL Studio if .flp/.zip are associated)
+    elif IS_MAC:
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
+
+
+def check_ports():
+    """Returns (ok, message) about the virtual MIDI ports."""
+    try:
+        import mido
+        if IS_MAC:
+            return True, "MIDI link: ready (created automatically on Mac)"
+        outs, ins = mido.get_output_names(), mido.get_input_names()
+    except Exception as e:
+        return False, "MIDI link: not available (%s)" % e
+    missing = [n for n, names in ((TO_FL, outs), (FROM_FL, ins)) if not any(x.startswith(n) for x in names)]
+    if missing:
+        return False, "MIDI link: missing loopMIDI ports %s" % " and ".join("'%s'" % m for m in missing)
+    return True, "MIDI link: ready"
+
+
+class AsyncThread:
+    """An asyncio loop on a background thread, so the window never freezes."""
+
+    def __init__(self):
+        self.loop = asyncio.new_event_loop()
+        threading.Thread(target=self.loop.run_forever, daemon=True).start()
+
+    def submit(self, coro):
+        return asyncio.run_coroutine_threadsafe(coro, self.loop)
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.settings = load_settings()
+        self.worker = AsyncThread()
+        self.events = []  # filled from the async thread, drained by the Tk thread
+        self.lock = threading.Lock()
+        self.bridge = None
+        self.session = None
+        self.link = None
+
+        root.title(APP_NAME)
+        root.minsize(460, 560)
+        root.geometry("480x620")
+        style = ttk.Style()
+        style.configure("Code.TLabel", font=("Helvetica", 26, "bold"))
+        style.configure("Title.TLabel", font=("Helvetica", 18, "bold"))
+        style.configure("Alert.TLabel", background="#fff3b0", padding=8)
+
+        self.home = ttk.Frame(root, padding=16)
+        self.room = ttk.Frame(root, padding=16)
+        self.build_home()
+        self.build_room()
+        self.show(self.home)
+        self.refresh_checks()
+        root.after(100, self.drain)
+        root.protocol("WM_DELETE_WINDOW", self.quit)
+
+    # -- screens ---------------------------------------------------------------
+
+    def show(self, frame):
+        for f in (self.home, self.room):
+            f.pack_forget()
+        frame.pack(fill="both", expand=True)
+
+    def build_home(self):
+        f = self.home
+        ttk.Label(f, text=APP_NAME, style="Title.TLabel").pack(anchor="w")
+        ttk.Label(f, text="Make music in the same FL Studio project with friends.").pack(anchor="w", pady=(0, 12))
+
+        checks = ttk.LabelFrame(f, text="Before you start", padding=10)
+        checks.pack(fill="x")
+        self.scripts_label = ttk.Label(checks, text="", wraplength=300)
+        self.scripts_label.grid(row=0, column=0, sticky="w")
+        self.scripts_btn = ttk.Button(checks, text="Find FL Studio...", command=self.pick_fl_settings)
+        self.scripts_btn.grid(row=0, column=1, sticky="e")
+        self.ports_label = ttk.Label(checks, text="", wraplength=300)
+        self.ports_label.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.ports_btn = ttk.Button(checks, text="Get loopMIDI", command=lambda: webbrowser.open(LOOPMIDI_URL))
+        self.ports_btn.grid(row=1, column=1, sticky="e", pady=(6, 0))
+        ttk.Button(checks, text="Check again", command=self.refresh_checks).grid(row=2, column=1, sticky="e", pady=(6, 0))
+        ttk.Button(checks, text="First-time FL setup (2 min)", command=self.show_guide).grid(
+            row=2, column=0, sticky="w", pady=(6, 0))
+        checks.columnconfigure(0, weight=1)
+
+        ttk.Label(f, text="Your name (others see it)").pack(anchor="w", pady=(16, 2))
+        self.name_var = tk.StringVar(value=self.settings.get("name", ""))
+        ttk.Entry(f, textvariable=self.name_var).pack(fill="x")
+
+        ttk.Button(f, text="Start a new room", command=self.start_room).pack(fill="x", pady=(16, 4))
+        ttk.Label(f, text="or join a friend's room with their code:").pack(anchor="w", pady=(8, 2))
+        row = ttk.Frame(f)
+        row.pack(fill="x")
+        self.code_var = tk.StringVar()
+        entry = ttk.Entry(row, textvariable=self.code_var)
+        entry.pack(side="left", fill="x", expand=True)
+        entry.bind("<Return>", lambda e: self.join_room())
+        ttk.Button(row, text="Join", command=self.join_room).pack(side="left", padx=(6, 0))
+
+        adv = ttk.LabelFrame(f, text="Advanced", padding=8)
+        adv.pack(fill="x", side="bottom", pady=(16, 0))
+        ttk.Label(adv, text="Server address").pack(anchor="w")
+        self.server_var = tk.StringVar(value=self.settings.get("server") or default_server())
+        ttk.Entry(adv, textvariable=self.server_var).pack(fill="x")
+
+    def build_room(self):
+        f = self.room
+        ttk.Label(f, text="Room code").pack(anchor="w")
+        row = ttk.Frame(f)
+        row.pack(fill="x")
+        self.code_label = ttk.Label(row, text="...", style="Code.TLabel")
+        self.code_label.pack(side="left")
+        ttk.Button(row, text="Copy", command=self.copy_code).pack(side="right")
+        ttk.Label(f, text="Send this code to your friends. They type it in their FL Multiplayer and click Join.",
+                  wraplength=420).pack(anchor="w", pady=(0, 10))
+
+        self.server_status = ttk.Label(f, text="Server: connecting...")
+        self.server_status.pack(anchor="w")
+        self.fl_status = ttk.Label(f, text="FL Studio: waiting. Open FL Studio (or restart it).")
+        self.fl_status.pack(anchor="w")
+        self.people_label = ttk.Label(f, text="", wraplength=420)
+        self.people_label.pack(anchor="w", pady=(6, 6))
+
+        self.alert = ttk.Label(f, text="", style="Alert.TLabel", wraplength=420)
+        self.alert.bind("<Button-1>", lambda e: self.alert.pack_forget())
+
+        buttons = ttk.Frame(f)
+        buttons.pack(fill="x", pady=(6, 6))
+        ttk.Button(buttons, text="Share my project...", command=self.share).pack(side="left")
+        ttk.Button(buttons, text="Use my version", command=self.publish).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Leave room", command=self.leave).pack(side="right")
+
+        self.log = tk.Text(f, width=56, height=12, wrap="word", state="disabled", relief="flat", background="#f4f4f4")
+        self.log.pack(fill="both", expand=True)
+
+    # -- checks ----------------------------------------------------------------
+
+    def refresh_checks(self):
+        settings_dir = fl_settings_dir(self.settings.get("fl_settings"))
+        if os.path.isdir(settings_dir):
+            try:
+                flm_bridge.install_scripts(settings_dir)
+                self.scripts_label.config(text="✓ FL Studio scripts installed")
+                self.scripts_btn.grid_remove()
+            except OSError as e:
+                self.scripts_label.config(text="✗ Couldn't install FL scripts: %s" % e)
+                self.scripts_btn.grid()
+        else:
+            self.scripts_label.config(text="✗ Couldn't find FL Studio's settings folder")
+            self.scripts_btn.grid()
+        ok, msg = check_ports()
+        self.ports_ok = ok
+        self.ports_label.config(text=("✓ " if ok else "✗ ") + msg)
+        if ok or IS_MAC:
+            self.ports_btn.grid_remove()
+        else:
+            self.ports_btn.grid()
+
+    def show_guide(self):
+        win = tk.Toplevel(self.root)
+        win.title("First-time FL Studio setup")
+        text = tk.Text(win, width=70, height=34, wrap="word", padx=12, pady=12)
+        text.pack(fill="both", expand=True)
+        text.insert("1.0", read_guide())
+        text.config(state="disabled")
+
+    def pick_fl_settings(self):
+        messagebox.showinfo(APP_NAME, "Pick FL Studio's 'Settings' folder. It's usually in "
+                            "Documents > Image-Line > FL Studio > Settings. In FL Studio you can see it under "
+                            "Options > File settings > User data folder.")
+        path = filedialog.askdirectory(title="FL Studio Settings folder")
+        if path:
+            if os.path.basename(path) != "Settings" and os.path.isdir(os.path.join(path, "Settings")):
+                path = os.path.join(path, "Settings")
+            self.settings["fl_settings"] = path
+            save_settings(self.settings)
+            self.refresh_checks()
+
+    # -- joining -----------------------------------------------------------------
+
+    def start_room(self):
+        self.begin(room=None, create=True)
+
+    def join_room(self):
+        code = self.code_var.get().strip()
+        if not code:
+            messagebox.showinfo(APP_NAME, "Type the room code your friend sent you.")
+            return
+        self.begin(room=code, create=False)
+
+    def begin(self, room, create):
+        name = self.name_var.get().strip()
+        server = self.server_var.get().strip()
+        if not name:
+            messagebox.showinfo(APP_NAME, "Type your name first.")
+            return
+        if not server:
+            messagebox.showinfo(APP_NAME, "This copy has no server set. Ask whoever sent it to you for the "
+                                "server address and put it under Advanced.")
+            return
+        if not self.ports_ok and not IS_MAC:
+            if not messagebox.askyesno(APP_NAME, "The MIDI link isn't set up yet, so FL Studio won't sync.\n\n"
+                                       "Open the room anyway?"):
+                return
+        self.settings.update(name=name[:24], server=server)
+        save_settings(self.settings)
+        if "://" not in server:
+            server = "wss://" + server
+        self.code_label.config(text="..." if create else room.upper())
+        self.clear_log()
+        self.show(self.room)
+        self.session = self.worker.submit(self.run_session(server, room, create, name[:24]))
+        self.session.add_done_callback(lambda fut: self.post("ended", fut))
+
+    async def run_session(self, server, room, create, name):
+        try:
+            self.link = MidiLink(asyncio.get_running_loop())
+            send = self.link.send
+        except BaseException as e:  # ports missing: still join, just without FL
+            self.post("log", "MIDI link not available (%s). FL Studio won't sync until it's fixed." % e)
+            self.link = None
+            send = lambda data: None  # noqa: E731
+        self.bridge = Bridge(send, name=name)
+        self.bridge.listener = self.post
+        try:
+            await run_bridge(self.bridge, self.link, server, room, create=create) if self.link else \
+                await flm_bridge.connect_loop(self.bridge, server, room, "", name, create=create)
+        finally:
+            if self.link:
+                self.link.close()
+                self.link = None
+
+    # -- events from the async thread -------------------------------------------------
+
+    def post(self, kind, payload):
+        with self.lock:
+            self.events.append((kind, payload))
+
+    def drain(self):
+        with self.lock:
+            events, self.events = self.events, []
+        for kind, payload in events:
+            self.on_event(kind, payload)
+        self.root.after(100, self.drain)
+
+    def on_event(self, kind, payload):
+        if kind == "log":
+            self.write_log(payload)
+        elif kind == "room":
+            self.code_label.config(text=payload)
+        elif kind == "server":
+            self.server_status.config(text="Server: connected ✓" if payload else "Server: reconnecting...")
+        elif kind == "fl":
+            self.fl_status.config(text="FL Studio: connected ✓" if payload else
+                                  "FL Studio: waiting. Open FL Studio (or restart it).")
+        elif kind == "people":
+            names = []
+            for p in payload:
+                where = (p.get("ctx") or {}).get("pattern")
+                names.append(p["name"] + (" (in %s)" % where if where else ""))
+            self.people_label.config(text="In the room: " + ", ".join(names))
+        elif kind == "alert":
+            self.alert.config(text=payload + "  (click to hide)")
+            self.alert.pack(fill="x", pady=(4, 4), before=self.log)
+            self.root.bell()
+        elif kind == "project":
+            if not payload["mine"] and messagebox.askyesno(
+                    APP_NAME, "%s shared their project.\n\nOpen it in FL Studio now?" % payload["by"]):
+                open_with_system(payload["path"])
+        elif kind == "error":
+            messagebox.showerror(APP_NAME, payload)
+        elif kind == "ended":
+            self.show(self.home)
+
+    # -- room actions ------------------------------------------------------------------
+
+    def copy_code(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.code_label.cget("text"))
+        self.write_log("Room code copied. Paste it to your friends.")
+
+    def share(self):
+        if not self.bridge:
+            return
+        messagebox.showinfo(APP_NAME, "Tip: in FL Studio use File > Export > Project data files... first. "
+                            "That makes a .zip with your samples inside, so your friends hear the same sounds.")
+        path = filedialog.askopenfilename(title="Pick your project (.zip or .flp)",
+                                          filetypes=[("FL Studio project", "*.zip *.flp"), ("All files", "*")])
+        if path:
+            self.worker.submit(self.bridge.command('share "%s"' % path))
+
+    def publish(self):
+        if self.bridge and messagebox.askyesno(
+                APP_NAME, "Make the project open in your FL Studio the room's version?\n\n"
+                "Do this after everyone has opened the same project file."):
+            self.worker.submit(self.bridge.command("publish"))
+
+    def leave(self):
+        if self.session:
+            self.session.cancel()
+            self.worker.loop.call_soon_threadsafe(self.cancel_all)
+        self.show(self.home)
+
+    def cancel_all(self):
+        for t in asyncio.all_tasks(self.worker.loop):
+            t.cancel()
+
+    def quit(self):
+        self.leave()
+        self.root.after(200, self.root.destroy)
+
+    # -- log ----------------------------------------------------------------------------
+
+    def write_log(self, text):
+        self.log.config(state="normal")
+        self.log.insert("end", text + "\n")
+        self.log.see("end")
+        self.log.config(state="disabled")
+
+    def clear_log(self):
+        self.log.config(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.config(state="disabled")
+
+
+def main():
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

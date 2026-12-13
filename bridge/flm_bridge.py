@@ -58,10 +58,21 @@ class Bridge:
         self.synced = False
         self.ctx = None      # dict from FL: pat, ch, pat_name, ch_name, ppq
         self.events = []     # human-readable log, also used by tests
+        self.room = None
+        self.fatal = None    # set when the server refuses us (bad code): stop retrying
+        self.listener = None  # function(kind, payload) for the app window
+
+    def emit(self, kind, payload):
+        if self.listener:
+            try:
+                self.listener(kind, payload)
+            except Exception as e:  # never let the window break syncing
+                say("listener error:", e)
 
     def note(self, text):
         self.events.append(text)
         say(text)
+        self.emit("log", text)
 
     # -- to FL ---------------------------------------------------------------
 
@@ -106,6 +117,7 @@ class Bridge:
                 self.note("FL Studio is connected (version %s)." % (parts[1] if len(parts) > 1 else "?"))
             self.fl_ready = True
             self.synced = False
+            self.emit("fl", True)
             self.try_sync()
         elif cmd == "synced":
             self.note("In sync. Watching %s values." % (parts[1] if len(parts) > 1 else "?"))
@@ -124,6 +136,7 @@ class Bridge:
         elif cmd == "bye":
             self.fl_ready = False
             self.synced = False
+            self.emit("fl", False)
             self.note("FL Studio closed or the script was unloaded.")
 
     # -- messages from the server ------------------------------------------------
@@ -137,6 +150,9 @@ class Bridge:
             self.notes = dict(msg.get("notes", {}))
             self.welcomed = True
             self.synced = False
+            self.room = msg.get("room", self.room)
+            self.emit("room", self.room)
+            self.emit("people", msg.get("people", []))
             names = ", ".join(p["name"] for p in msg.get("people", []))
             self.note("Joined the room. Here now: %s" % names)
             if msg.get("project"):
@@ -162,24 +178,31 @@ class Bridge:
             key = msg["key"]
             self.notes[key] = msg
             if msg.get("by") != self.name:
-                self.note("%s pushed notes for %s. Open that piano roll and run 'FLM Pull notes'." % (msg["by"], msg.get("label", key)))
+                text = "%s sent new notes for %s. Open that piano roll and run 'FLM Pull notes'." % (
+                    msg["by"], msg.get("label", key))
+                self.note(text)
+                self.emit("alert", text)
             self.write_pull()
         elif t == "people":
             names = ", ".join(
                 p["name"] + (" (%s)" % p["ctx"].get("pattern", "") if p.get("ctx") else "") for p in msg["people"])
             self.note("In the room: %s" % names)
+            self.emit("people", msg["people"])
         elif t == "project":
             path = os.path.join(self.received, os.path.basename(msg["name"]))
             with open(path, "wb") as fh:
                 fh.write(base64.b64decode(msg["data"]))
             self.note("Project from %s saved to %s. Open it in FL to work on the same song." % (msg["by"], path))
+            self.emit("project", {"path": path, "by": msg["by"], "mine": msg["by"] == self.name})
         elif t == "reset":
             self.mirror.clear()
             self.notes.clear()
             self.pending.clear()
             self.note("%s started fresh with their project. Open the same project, then type 'resync'." % msg["by"])
         elif t == "error":
+            self.fatal = msg["msg"]
             self.note("Server said: %s" % msg["msg"])
+            self.emit("error", msg["msg"])
 
     # -- notes through the exchange folder ----------------------------------------
 
@@ -271,23 +294,60 @@ def open_ports():
     return out_port, (lambda cb: mido.open_input(in_name, callback=cb))
 
 
+class MidiLink:
+    """Opens the virtual MIDI ports and feeds FL's SysEx into an asyncio queue."""
+
+    def __init__(self, loop):
+        import mido
+        self.mido = mido
+        self.incoming = asyncio.Queue()
+        self.out_port, open_in = open_ports()
+
+        def on_midi(msg):
+            if msg.type == "sysex":
+                loop.call_soon_threadsafe(self.incoming.put_nowait, bytes([0xF0] + list(msg.data) + [0xF7]))
+
+        self.in_port = open_in(on_midi)
+
+    def send(self, data):
+        self.out_port.send(self.mido.Message("sysex", data=list(data[1:-1])))
+
+    def close(self):
+        for p in (self.in_port, self.out_port):
+            try:
+                p.close()
+            except Exception:
+                pass
+
+
+async def run_bridge(bridge, link, url, room, password="", create=False, create_if_missing=False):
+    """Runs one session: MIDI pump, notes pump and the server connection."""
+
+    async def pump_fl():
+        while True:
+            await bridge.on_fl_sysex(await link.incoming.get())
+
+    async def pump_push():
+        while True:
+            await asyncio.sleep(0.3)
+            try:
+                await bridge.check_push()
+            except Exception as e:
+                say("Could not send notes:", e)
+
+    tasks = [asyncio.create_task(pump_fl()), asyncio.create_task(pump_push())]
+    try:
+        await connect_loop(bridge, url, room, password, bridge.name, create=create,
+                           create_if_missing=create_if_missing)
+    finally:
+        for t in tasks:
+            t.cancel()
+
+
 async def run(args):
-    import mido
-
     loop = asyncio.get_running_loop()
-    out_port, open_in = open_ports()
-
-    def fl_send(data):
-        out_port.send(mido.Message("sysex", data=list(data[1:-1])))
-
-    bridge = Bridge(fl_send, home=args.home, name=args.name)
-    incoming = asyncio.Queue()
-
-    def on_midi(msg):
-        if msg.type == "sysex":
-            loop.call_soon_threadsafe(incoming.put_nowait, bytes([0xF0] + list(msg.data) + [0xF7]))
-
-    in_port = open_in(on_midi)  # noqa: F841 (keep a reference so it stays open)
+    link = MidiLink(loop)
+    bridge = Bridge(link.send, home=args.home, name=args.name)
     say("MIDI ports open. Exchange folder: %s" % bridge.exchange)
 
     lines = asyncio.Queue()
@@ -299,15 +359,6 @@ async def run(args):
 
     threading.Thread(target=read_stdin, daemon=True).start()
 
-    async def pump_fl():
-        while True:
-            await bridge.on_fl_sysex(await incoming.get())
-
-    async def pump_push():
-        while True:
-            await asyncio.sleep(0.3)
-            await bridge.check_push()
-
     async def pump_cmds():
         while True:
             line = await lines.get()
@@ -318,34 +369,52 @@ async def run(args):
             except Exception as e:
                 say("Command failed:", e)
 
-    tasks = [asyncio.create_task(pump_fl()), asyncio.create_task(pump_push()), asyncio.create_task(pump_cmds())]
+    cmds = asyncio.create_task(pump_cmds())
     try:
-        await connect_loop(bridge, args.server, args.room, args.password, args.name)
+        await run_bridge(bridge, link, args.server, args.room, args.password,
+                         create=args.room is None, create_if_missing=True)
     finally:
-        for t in tasks:
-            t.cancel()
+        cmds.cancel()
+        link.close()
 
 
-async def connect_loop(bridge, url, room, password, name, retry=3):
+async def connect_loop(bridge, url, room, password, name, retry=3, create=False, create_if_missing=False):
+    """Stays connected to the server, reconnecting after drops, until refused or cancelled."""
     import websockets
     while True:
         try:
             async with websockets.connect(url, max_size=256 * 1024 * 1024) as ws:
                 bridge.ws = ws
-                await ws.send(json.dumps({"t": "join", "room": room, "password": password, "name": name}))
+                bridge.emit("server", True)
+                await ws.send(json.dumps({"t": "join", "room": room, "password": password, "name": name,
+                                          "create": create, "create_if_missing": create_if_missing}))
                 async for raw in ws:
                     await bridge.on_server(json.loads(raw))
+                    if bridge.room and create:
+                        # Reconnect to the room we made, don't make another.
+                        room, create = bridge.room, False
         except (OSError, websockets.ConnectionClosed) as e:
             say("Lost the server (%s). Retrying in %d s..." % (e, retry))
         bridge.ws = None
         bridge.welcomed = False
         bridge.synced = False
+        bridge.emit("server", False)
+        if bridge.fatal:
+            return
         await asyncio.sleep(retry)
 
 
 # ---------------------------------------------------------------------------
 # Installing the FL scripts
 # ---------------------------------------------------------------------------
+
+def scripts_dir():
+    """The fl_scripts folder, next to this file or inside a packaged app."""
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        return os.path.join(base, "fl_scripts")
+    return os.path.join(os.path.dirname(HERE), "fl_scripts")
+
 
 def fl_settings_dir(override=None):
     if override:
@@ -358,13 +427,18 @@ def install(args):
     if not os.path.isdir(settings):
         raise SystemExit("Can't find FL's settings folder at %s. Pass --fl-settings with the folder "
                          "that has 'Hardware' and 'Piano roll scripts' in it." % settings)
-    src = os.path.join(os.path.dirname(HERE), "fl_scripts")
+    install_scripts(settings, args.home)
+
+
+def install_scripts(settings, home=DEFAULT_HOME):
+    """Copies the FL scripts into FL's settings folder. Returns the folders written."""
+    src = scripts_dir()
     hw = os.path.join(settings, "Hardware", "FL Multiplayer")
     os.makedirs(hw, exist_ok=True)
     shutil.copy(os.path.join(src, "device_FLMultiplayer.py"), hw)
     pr = os.path.join(settings, "Piano roll scripts")
     os.makedirs(pr, exist_ok=True)
-    exchange = os.path.join(args.home, "exchange").replace("\\", "/")
+    exchange = os.path.join(home, "exchange").replace("\\", "/")
     os.makedirs(exchange, exist_ok=True)
     for fn in ("FLM Push notes.pyscript", "FLM Pull notes.pyscript"):
         with open(os.path.join(src, fn)) as fh:
@@ -374,6 +448,7 @@ def install(args):
     say("Installed the controller script to %s" % hw)
     say("Installed the piano roll scripts to %s" % pr)
     say("Exchange folder: %s" % exchange)
+    return hw, pr
 
 
 def main():
@@ -384,7 +459,7 @@ def main():
     i.add_argument("--fl-settings", default=None)
     r = sub.add_parser("run", help="connect FL Studio to a room")
     r.add_argument("--server", required=True, help="e.g. ws://192.168.1.20:8765")
-    r.add_argument("--room", required=True)
+    r.add_argument("--room", default=None, help="room code; leave out to start a new room")
     r.add_argument("--password", default="")
     r.add_argument("--name", default=platform.node()[:24] or "someone")
     args = ap.parse_args()

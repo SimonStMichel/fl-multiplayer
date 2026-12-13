@@ -20,6 +20,7 @@ from protocol import SysexCodec  # noqa: E402
 
 
 server_ports = []
+TMP = []
 
 
 def free_port():
@@ -57,6 +58,7 @@ def run(tmp_path):
         async def main():
             port = free_port()
             server_ports[:] = [port]
+            TMP[:] = [tmp_path / "x"]
             server = flm_server.Server(data_dir=str(tmp_path / "rooms"))
             async with websockets.serve(server.handler, "127.0.0.1", port):
                 peers = []
@@ -64,7 +66,7 @@ def run(tmp_path):
                 async def join(name, **kw):
                     p = Peer(name, str(tmp_path / name), **kw)
                     p.task = asyncio.create_task(flm_bridge.connect_loop(
-                        p.bridge, "ws://127.0.0.1:%d" % port, "jam", "pw", name, retry=0.1))
+                        p.bridge, "ws://127.0.0.1:%d" % port, "jam", "pw", name, retry=0.1, create_if_missing=True))
                     p.fl.script.OnInit()
                     peers.append(p)
                     await settle(peers)
@@ -132,7 +134,7 @@ def test_simultaneous_edits_converge(run):
         for _ in range(3):
             await settle()
         assert a.fl.tracks[0]["vol"] == b.fl.tracks[0]["vol"]
-        room = server.rooms["jam"]
+        room = server.rooms["JAM"]
         assert float(room.state["mix.vol.0"][0]) == a.fl.tracks[0]["vol"]
     run(body)
 
@@ -178,7 +180,7 @@ def test_room_survives_server_restart_state(run, tmp_path):
         server.save_dirty()
     run(body)
     again = flm_server.Server(data_dir=str(tmp_path / "rooms"))
-    assert again.rooms["jam"].state["mix.name.3"][0] == "Bass bus"
+    assert again.rooms["JAM"].state["mix.name.3"][0] == "Bass bus"
 
 
 def test_wrong_password_rejected(run):
@@ -188,5 +190,35 @@ def test_wrong_password_rejected(run):
         async with websockets.connect("ws://127.0.0.1:%d" % port) as ws:
             await ws.send('{"t": "join", "room": "jam", "password": "nope", "name": "X"}')
             reply = await ws.recv()
-        assert "wrong password" in reply
+        assert "Wrong password" in reply
+    run(body)
+
+
+def test_room_codes_create_and_join(run):
+    async def body(join, settle, server):
+        port = server_ports[0]
+        import json
+        async with websockets.connect("ws://127.0.0.1:%d" % port) as ws:
+            await ws.send(json.dumps({"t": "join", "create": True, "name": "Host"}))
+            welcome = json.loads(await ws.recv())
+            code = welcome["room"]
+            assert welcome["first"] is True
+            assert len(code.split("-")) == 3
+            async with websockets.connect("ws://127.0.0.1:%d" % port) as ws2:
+                # People type codes in any case, with spaces
+                await ws2.send(json.dumps({"t": "join", "room": code.lower().replace("-", " "), "name": "Guest"}))
+                w2 = json.loads(await ws2.recv())
+                assert w2["t"] == "welcome" and w2["room"] == code and w2["first"] is False
+        async with websockets.connect("ws://127.0.0.1:%d" % port) as ws3:
+            await ws3.send(json.dumps({"t": "join", "room": "NOPE-NOPE-00", "name": "X"}))
+            assert "No room" in await ws3.recv()
+    run(body)
+
+
+def test_bridge_stops_retrying_on_bad_code(run):
+    async def body(join, settle, server):
+        b = flm_bridge.Bridge(lambda d: None, home=str(TMP[0]), name="X")
+        await asyncio.wait_for(flm_bridge.connect_loop(
+            b, "ws://127.0.0.1:%d" % server_ports[0], "NOPE-NOPE-00", "", "X", retry=0.1), 5)
+        assert b.fatal == "No room with that code."
     run(body)

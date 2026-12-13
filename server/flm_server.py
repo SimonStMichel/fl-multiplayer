@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import time
 
 import websockets
@@ -25,6 +26,26 @@ log = logging.getLogger("flm-server")
 
 MAX_MESSAGE = 256 * 1024 * 1024  # project files can be large
 ROOM_NAME = re.compile(r"^[A-Za-z0-9 _.-]{1,40}$")
+ROOM_IDLE_DAYS = 30
+MAX_BAD_JOINS = 10  # per address per 10 minutes
+
+WORDS = (
+    "AMBER BASS BEAT BLUE BOLD BRASS BRIGHT CALM CEDAR CHORD CLOUD COAST COPPER CORAL CRISP DAWN "
+    "DEEP DELTA DRUM DUSK ECHO EMBER FERN FIRE FLUTE FOX FROST GLOW GOLD GROOVE HARBOR HAZE "
+    "HONEY IRON IVORY JADE JAZZ KEY LAKE LEMON LUNAR MAPLE MARBLE METRO MINT MIST MOON NEON "
+    "NOVA OAK OCEAN OLIVE ONYX ORBIT PEARL PINE PIXEL PLUM POLAR PULSE QUARTZ RAIN RAVEN REED "
+    "RHYTHM RIVER ROBIN ROSE RUBY SAGE SALT SILK SILVER SKY SLATE SNARE SOLAR SONIC SPARK STONE "
+    "STORM SUGAR SUMMIT SUN SWIFT TEMPO THUNDER TIDE TIGER TOPAZ TRACK TULIP VELVET VINYL VIOLET "
+    "WAVE WILLOW WIND WINTER WOLF ZEN ZEPHYR APEX ARROW ATLAS AURA BLAZE BLOOM CANYON CIPHER COMET "
+    "CROWN CRYSTAL DUNE FALCON FLARE GLACIER HALO HAVEN INDIGO LOTUS MESA NECTAR OASIS PRISM"
+).split()
+
+
+def new_code(taken):
+    while True:
+        code = "%s-%s-%02d" % (secrets.choice(WORDS), secrets.choice(WORDS), secrets.randbelow(100))
+        if code not in taken:
+            return code
 
 
 class Room:
@@ -36,9 +57,11 @@ class Room:
         self.project = None  # {"name", "data" (base64), "by", "at"}
         self.clients = {}  # client id -> Client
         self.dirty = False
+        self.last_used = time.time()
 
     def to_json(self):
-        return {"password": self.password, "state": self.state, "notes": self.notes, "project": self.project}
+        return {"password": self.password, "state": self.state, "notes": self.notes, "project": self.project,
+                "last_used": self.last_used}
 
     @classmethod
     def from_json(cls, name, d):
@@ -46,6 +69,7 @@ class Room:
         r.state = d.get("state", {})
         r.notes = d.get("notes", {})
         r.project = d.get("project")
+        r.last_used = d.get("last_used", time.time())
         return r
 
 
@@ -61,6 +85,7 @@ class Server:
     def __init__(self, data_dir=None):
         self.rooms = {}
         self.ids = itertools.count(1)
+        self.bad_joins = {}  # address -> [timestamps]
         self.data_dir = data_dir
         if data_dir:
             os.makedirs(data_dir, exist_ok=True)
@@ -80,7 +105,24 @@ class Server:
             await asyncio.sleep(5)
             self.save_dirty()
 
+    def expire(self):
+        cutoff = time.time() - ROOM_IDLE_DAYS * 86400
+        for name in [n for n, r in self.rooms.items() if not r.clients and r.last_used < cutoff]:
+            del self.rooms[name]
+            if self.data_dir:
+                try:
+                    os.remove(os.path.join(self.data_dir, name + ".json"))
+                except OSError:
+                    pass
+
+    def too_many_bad_joins(self, addr):
+        now = time.time()
+        recent = [t for t in self.bad_joins.get(addr, []) if now - t < 600]
+        self.bad_joins[addr] = recent
+        return len(recent) >= MAX_BAD_JOINS
+
     def save_dirty(self):
+        self.expire()
         if not self.data_dir:
             return
         for room in self.rooms.values():
@@ -123,23 +165,32 @@ class Server:
             if hello.get("t") != "join":
                 await ws.send(json.dumps({"t": "error", "msg": "expected join"}))
                 return
-            name = str(hello.get("room", ""))
-            if not ROOM_NAME.match(name):
-                await ws.send(json.dumps({"t": "error", "msg": "room names use letters, digits, space, _ . - (max 40)"}))
+            addr = (ws.remote_address or ("?",))[0]
+            if self.too_many_bad_joins(addr):
+                await ws.send(json.dumps({"t": "error", "msg": "Too many wrong room codes. Wait 10 minutes."}))
                 return
             password = str(hello.get("password", ""))
-            room = self.rooms.get(name)
-            if room is None:
+            if hello.get("create"):
+                name = new_code(self.rooms)
                 room = self.rooms[name] = Room(name, password)
                 room.dirty = True
-            elif not hmac.compare_digest(room.password, password):
-                await ws.send(json.dumps({"t": "error", "msg": "wrong password"}))
-                return
+            else:
+                name = str(hello.get("room", "")).strip().upper().replace(" ", "-")
+                room = self.rooms.get(name)
+                if room is None and hello.get("create_if_missing") and ROOM_NAME.match(name):
+                    room = self.rooms[name] = Room(name, password)
+                    room.dirty = True
+                if room is None or not hmac.compare_digest(room.password, password):
+                    self.bad_joins.setdefault(addr, []).append(time.time())
+                    msg = "No room with that code." if room is None else "Wrong password."
+                    await ws.send(json.dumps({"t": "error", "msg": msg}))
+                    return
             client = Client(ws, next(self.ids), str(hello.get("name", "someone"))[:24])
             first = not room.clients and not room.state
             room.clients[client.id] = client
+            room.last_used = time.time()
             await self.send(client, {
-                "t": "welcome", "you": client.id, "first": first,
+                "t": "welcome", "you": client.id, "first": first, "room": room.name,
                 "state": room.state, "notes": room.notes,
                 "project": {k: v for k, v in room.project.items() if k != "data"} if room.project else None,
                 "people": self.people(room),
@@ -201,8 +252,8 @@ async def main(host, port, data_dir):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="FL Multiplayer relay server")
     ap.add_argument("--host", default="0.0.0.0")
-    ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--data", default=None, help="folder to keep rooms in between restarts")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
+    ap.add_argument("--data", default=os.environ.get("FLM_DATA"), help="folder to keep rooms in between restarts")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     asyncio.run(main(a.host, a.port, a.data))
