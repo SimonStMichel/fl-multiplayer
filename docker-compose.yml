@@ -1,0 +1,12 @@
+# Run the room server on your own computer:  docker compose up -d
+# Friends connect to ws://<your IP>:8765 (put it under "Advanced" in the app).
+services:
+  flm-server:
+    build: ./server
+    ports:
+      - "8765:8080"
+    volumes:
+      - flm_data:/data
+    restart: unless-stopped
+volumes:
+  flm_data:

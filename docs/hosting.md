@@ -25,6 +25,11 @@ python server/flm_server.py --port 8765 --data rooms
 Then use `ws://<that computer's IP>:8765` (Tailscale makes this work over the internet without
 router changes). Type the address under **Advanced** in the app.
 
+## Option B2: your own laptop with Docker
+
+From the repo folder: `docker compose up -d` (stop with `docker compose down`).
+Rooms are kept in a Docker volume, so they survive restarts. Friends use `ws://<IP>:8765`.
+
 ## Option C: Docker anywhere
 
 ```
