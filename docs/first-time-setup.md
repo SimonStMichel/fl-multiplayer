@@ -17,6 +17,8 @@ Mac users skip this: FL Multiplayer makes the cables itself. On a Mac, open FL M
 
 1. Open FL Multiplayer once (it installs its FL scripts by itself), then open FL Studio.
 2. In FL Studio click **Options > MIDI settings**.
+   Don't see **FLM to FL**? Click **Rescan devices** in that window (or restart FL Studio).
+   On Windows, loopMIDI must be open; on a Mac, FL Multiplayer must be open.
 3. In the **Input** list, click **FLM to FL**. Then:
    - click **Enable** so it lights up,
    - in **Controller type**, pick **FL Multiplayer (user)**,

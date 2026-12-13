@@ -123,6 +123,7 @@ class App:
         self.build_home()
         self.build_room()
         self.show(self.home)
+        self.open_link()
         self.refresh_checks()
         root.after(100, self.drain)
         root.protocol("WM_DELETE_WINDOW", self.quit)
@@ -204,6 +205,24 @@ class App:
         self.log = tk.Text(f, width=56, height=12, wrap="word", state="disabled", relief="flat", background="#f4f4f4")
         self.log.pack(fill="both", expand=True)
 
+    # -- MIDI link ----------------------------------------------------------------
+
+    def open_link(self):
+        """Opens the MIDI ports as soon as the app starts, so FL Studio can see them
+        (on a Mac they only exist while the app is open). Stays open between rooms."""
+        if self.link is not None:
+            return
+
+        async def make():
+            return MidiLink(asyncio.get_running_loop())
+
+        try:
+            self.link = self.worker.submit(make()).result(timeout=10)
+            self.link_error = None
+        except Exception as e:
+            self.link = None
+            self.link_error = str(e)
+
     # -- checks ----------------------------------------------------------------
 
     def refresh_checks(self):
@@ -219,7 +238,14 @@ class App:
         else:
             self.scripts_label.config(text="✗ Couldn't find FL Studio's settings folder")
             self.scripts_btn.grid()
-        ok, msg = check_ports()
+        self.open_link()
+        if self.link is not None:
+            ok, msg = True, ("MIDI link: ready. FL Studio can now see 'FLM to FL' (restart FL or Rescan if it "
+                             "was already open)." if IS_MAC else "MIDI link: ready")
+        else:
+            ok, msg = check_ports()
+            if ok:  # ports exist but we couldn't open them, e.g. another app holds them
+                ok, msg = False, "MIDI link: couldn't open the ports (%s)" % self.link_error
         self.ports_ok = ok
         self.ports_label.config(text=("✓ " if ok else "✗ ") + msg)
         if ok or IS_MAC:
@@ -284,22 +310,16 @@ class App:
         self.session.add_done_callback(lambda fut: self.post("ended", fut))
 
     async def run_session(self, server, room, create, name):
-        try:
-            self.link = MidiLink(asyncio.get_running_loop())
-            send = self.link.send
-        except BaseException as e:  # ports missing: still join, just without FL
-            self.post("log", "MIDI link not available (%s). FL Studio won't sync until it's fixed." % e)
-            self.link = None
-            send = lambda data: None  # noqa: E731
-        self.bridge = Bridge(send, name=name)
+        link = self.link
+        if link is None:
+            self.post("log", "MIDI link not available (%s). FL Studio won't sync until it's fixed."
+                      % getattr(self, "link_error", "unknown"))
+        self.bridge = Bridge(link.send if link else (lambda data: None), name=name)
         self.bridge.listener = self.post
-        try:
-            await run_bridge(self.bridge, self.link, server, room, create=create) if self.link else \
-                await flm_bridge.connect_loop(self.bridge, server, room, "", name, create=create)
-        finally:
-            if self.link:
-                self.link.close()
-                self.link = None
+        if link:
+            await run_bridge(self.bridge, link, server, room, create=create)
+        else:
+            await flm_bridge.connect_loop(self.bridge, server, room, "", name, create=create)
 
     # -- events from the async thread -------------------------------------------------
 
@@ -378,6 +398,8 @@ class App:
 
     def quit(self):
         self.leave()
+        if self.link:
+            self.link.close()
         self.root.after(200, self.root.destroy)
 
     # -- log ----------------------------------------------------------------------------
