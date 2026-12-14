@@ -38,7 +38,10 @@ jobs:
       - run: pip install pyinstaller websockets mido python-rtmidi
       - name: Bake in the room server address
         shell: bash
-        run: echo "${{ vars.FLM_SERVER }}" > bridge/default_server.txt
+        # The FLM_SERVER repo variable wins; otherwise bridge/default_server.txt from the repo is used.
+        run: |
+          if [ -n "${{ vars.FLM_SERVER }}" ]; then echo "${{ vars.FLM_SERVER }}" > bridge/default_server.txt; fi
+          echo "Server baked in: $(cat bridge/default_server.txt 2>/dev/null)"
       - name: Build
         shell: bash
         run: |
