@@ -523,6 +523,14 @@ class App:
                 self.write_log("🎹 %s is playing" % payload)
         elif kind == "ended":
             self.show(self.home)
+            fut = payload
+            if not fut.cancelled() and fut.exception() is not None:
+                import traceback
+                err = fut.exception()
+                detail = "".join(traceback.format_exception(type(err), err, err.__traceback__))
+                say_error(detail)
+                messagebox.showerror(APP_NAME, "The room stopped because of an error:\n\n%s: %s\n\n"
+                                     "Details were saved to %s" % (type(err).__name__, err, LOG_FILE))
 
     # -- live keys -----------------------------------------------------------------------
 
@@ -632,7 +640,27 @@ class App:
         self.log.config(state="disabled")
 
 
+LOG_FILE = os.path.join(os.path.expanduser("~"), "FLMultiplayer.log")
+
+
+def say_error(text):
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+    except OSError:
+        pass
+    print(text, file=sys.stderr, flush=True)
+
+
 def main():
+    # A windowed app has no console: keep what it prints in a log file too.
+    try:
+        log = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None or not sys.stdout.isatty():
+            sys.stdout = log
+            sys.stderr = log
+    except OSError:
+        pass
     root = tk.Tk()
     App(root)
     root.mainloop()
