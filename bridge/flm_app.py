@@ -151,7 +151,7 @@ class App:
         style = ttk.Style()
         style.configure("Code.TLabel", font=("Helvetica", 26, "bold"))
         style.configure("Title.TLabel", font=("Helvetica", 18, "bold"))
-        style.configure("Alert.TLabel", background="#fff3b0", padding=8)
+        style.configure("Alert.TLabel", background="#fff3b0", foreground="#1d1d1f", padding=8)
 
         self.home = ttk.Frame(root, padding=16)
         self.room = ttk.Frame(root, padding=16)
@@ -239,7 +239,8 @@ class App:
         ttk.Button(buttons, text="Use my version", command=self.publish).pack(side="left", padx=6)
         ttk.Button(buttons, text="Leave room", command=self.leave).pack(side="right")
 
-        self.log = tk.Text(f, width=56, height=12, wrap="word", state="disabled", relief="flat", background="#f4f4f4")
+        self.log = tk.Text(f, width=56, height=12, wrap="word", state="disabled", relief="flat",
+                           background="#f4f4f4", foreground="#1d1d1f", insertbackground="#1d1d1f")
         self.log.pack(fill="both", expand=True)
 
     # -- MIDI link ----------------------------------------------------------------
@@ -484,6 +485,9 @@ class App:
     # -- room actions ------------------------------------------------------------------
 
     def copy_code(self):
+        if self.code_label.cget("text") == "...":
+            self.write_log("No room code yet: the app hasn't reached the server.")
+            return
         self.root.clipboard_clear()
         self.root.clipboard_append(self.code_label.cget("text"))
         self.write_log("Room code copied. Paste it to your friends.")
