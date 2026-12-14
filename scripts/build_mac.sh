@@ -9,14 +9,14 @@ python3 -c "import tkinter" || { echo "Python is missing Tk. Install Python from
 python3 -m venv .build-venv
 . .build-venv/bin/activate
 pip install --quiet --upgrade pip
-pip install --quiet pyinstaller websockets mido python-rtmidi
+pip install --quiet pyinstaller websockets mido python-rtmidi certifi
 if [ -n "${FLM_SERVER:-}" ]; then echo "$FLM_SERVER" > bridge/default_server.txt; fi
 echo "Server built in: $(cat bridge/default_server.txt 2>/dev/null || echo '(none)')"
 pyinstaller --noconfirm --windowed --name "FL Multiplayer" \
   --add-data "fl_scripts:fl_scripts" \
   --add-data "docs/first-time-setup.md:docs" \
   --add-data "bridge/default_server.txt:." \
-  --hidden-import mido.backends.rtmidi --collect-submodules websockets \
+  --hidden-import mido.backends.rtmidi --collect-submodules websockets --collect-all certifi \
   --paths bridge bridge/flm_app.py
 echo
 echo "Done: dist/FL Multiplayer.app"

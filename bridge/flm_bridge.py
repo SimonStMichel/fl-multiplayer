@@ -422,8 +422,12 @@ async def connect_loop(bridge, url, room, password, name, retry=3, create=False,
     # the import in this branch means local/test runs don't require certifi.
     ssl_ctx = None
     if url.startswith("wss://"):
-        import ssl, certifi
-        ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+        import ssl
+        try:
+            import certifi
+            ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+        except ImportError:  # fall back to the system's certificates
+            ssl_ctx = ssl.create_default_context()
     while True:
         try:
             async with websockets.connect(url, ssl=ssl_ctx, max_size=256 * 1024 * 1024, open_timeout=10) as ws:
