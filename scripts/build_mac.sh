@@ -16,7 +16,7 @@ pyinstaller --noconfirm --windowed --name "FL Multiplayer" \
   --add-data "fl_scripts:fl_scripts" \
   --add-data "docs/first-time-setup.md:docs" \
   --add-data "bridge/default_server.txt:." \
-  --hidden-import mido.backends.rtmidi \
+  --hidden-import mido.backends.rtmidi --collect-submodules websockets \
   --paths bridge bridge/flm_app.py
 echo
 echo "Done: dist/FL Multiplayer.app"

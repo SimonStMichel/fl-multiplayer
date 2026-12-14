@@ -56,7 +56,7 @@ jobs:
             --add-data "fl_scripts${SEP}fl_scripts" \
             --add-data "docs/first-time-setup.md${SEP}docs" \
             --add-data "bridge/default_server.txt${SEP}." \
-            --hidden-import mido.backends.rtmidi \
+            --hidden-import mido.backends.rtmidi --collect-submodules websockets \
             --paths bridge bridge/flm_app.py
       - name: Package (Windows)
         if: runner.os == 'Windows'
