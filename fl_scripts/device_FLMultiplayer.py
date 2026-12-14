@@ -356,7 +356,7 @@ def handle(text):
 # ---------------------------------------------------------------------------
 
 def OnInit():
-    print("FL Multiplayer script loaded. Waiting for the bridge...")
+    print("FL Multiplayer script loaded. Output port assigned: %s. Waiting for the app..." % device.isAssigned())
     send("hello" + SEP + str(general.getVersion()))
 
 
@@ -377,6 +377,11 @@ def OnSysEx(event):
 def OnIdle():
     global idle_ticks
     if not linked:
+        # Say hello every ~2 s until the bridge answers: a hello sent from OnInit
+        # can be lost if the output port wasn't ready yet.
+        idle_ticks += 1
+        if idle_ticks % 100 == 0:
+            send("hello" + SEP + str(general.getVersion()))
         return
     idle_ticks += 1
     if idle_ticks % REBUILD_EVERY == 0:

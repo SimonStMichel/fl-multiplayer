@@ -335,7 +335,15 @@ async def run_bridge(bridge, link, url, room, password="", create=False, create_
             except Exception as e:
                 say("Could not send notes:", e)
 
-    tasks = [asyncio.create_task(pump_fl()), asyncio.create_task(pump_push())]
+    async def pump_ping():
+        # FL drops messages sent before its controller is fully set up, so keep
+        # asking the script to say hello until it does.
+        while True:
+            await asyncio.sleep(2)
+            if bridge.welcomed and not bridge.fl_ready:
+                bridge.fl("ping")
+
+    tasks = [asyncio.create_task(pump_fl()), asyncio.create_task(pump_push()), asyncio.create_task(pump_ping())]
     try:
         await connect_loop(bridge, url, room, password, bridge.name, create=create,
                            create_if_missing=create_if_missing)
