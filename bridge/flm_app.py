@@ -21,6 +21,7 @@ sys.path.insert(0, HERE)
 
 import flm_bridge  # noqa: E402
 from flm_bridge import DEFAULT_HOME, FROM_FL, TO_FL, Bridge, MidiLink, fl_settings_dir, run_bridge  # noqa: E402
+from version import __version__  # noqa: E402
 
 APP_NAME = "FL Multiplayer"
 SETTINGS = os.path.join(DEFAULT_HOME, "settings.json")
@@ -163,7 +164,7 @@ class App:
         self.session = None
         self.link = None
 
-        root.title(APP_NAME)
+        root.title("%s %s" % (APP_NAME, __version__))
         root.minsize(460, 560)
         root.geometry("480x620")
         style = ttk.Style()
@@ -755,6 +756,8 @@ def main():
             sys.stderr = log
     except OSError:
         pass
+    print("%s %s on %s %s, Python %s" % (APP_NAME, __version__, platform.system(), platform.release(),
+                                         platform.python_version()), flush=True)
     root = tk.Tk()
     App(root)
     root.mainloop()

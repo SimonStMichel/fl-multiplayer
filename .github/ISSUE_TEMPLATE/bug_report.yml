@@ -1,0 +1,94 @@
+name: Bug report
+description: Something doesn't sync, crashes, or behaves wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! FL Multiplayer is alpha software, so every report helps.
+        **Security problems:** please use [SECURITY.md](https://github.com/SimonStMichel/fl-multiplayer/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: |
+        1. Simon and I joined room ZEPHYR-ORBIT-42
+        2. I moved the volume on mixer track 3
+        3. Simon's fader didn't move
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      placeholder: e.g. Windows 11 23H2, macOS 15.2
+  - type: input
+    id: fl-version
+    attributes:
+      label: FL Studio version
+      description: In FL Studio, click Help > About.
+      placeholder: e.g. FL Studio 2025 (25.2.1)
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: FL Multiplayer version
+      description: Shown in the app's window title.
+      placeholder: e.g. 0.1.0-alpha
+    validations:
+      required: true
+  - type: dropdown
+    id: server
+    attributes:
+      label: Which room server?
+      options:
+        - The default public server
+        - My own server
+    validations:
+      required: true
+  - type: dropdown
+    id: others
+    attributes:
+      label: How many people were in the room?
+      options:
+        - Just me
+        - "2"
+        - 3 or more
+  - type: textarea
+    id: log
+    attributes:
+      label: App log
+      description: |
+        Attach or paste `FLMultiplayer.log` from your home folder:
+        - **Windows:** `C:\Users\<you>\FLMultiplayer.log`
+        - **macOS:** `/Users/<you>/FLMultiplayer.log` (in Finder: Go > Home)
+
+        You can drag the file into this box. If it's long, the last 100 lines are usually enough.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: fl-output
+    attributes:
+      label: FL Studio script output (optional)
+      description: In FL Studio, View > Script output, then pick "FL Multiplayer". Paste anything that looks like an error.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, which plugins were involved, whether it happens every time.
