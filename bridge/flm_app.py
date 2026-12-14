@@ -85,6 +85,18 @@ def normalize_server(address):
     return "wss://" + address
 
 
+def resolve_settings_folder(path):
+    """Accepts Settings itself or any parent of it (Documents, Image-Line, FL Studio)."""
+    path = os.path.normpath(path)
+    for c in (path,
+              os.path.join(path, "Settings"),
+              os.path.join(path, "FL Studio", "Settings"),
+              os.path.join(path, "Image-Line", "FL Studio", "Settings")):
+        if os.path.basename(c) == "Settings" and os.path.isdir(c):
+            return c
+    return None
+
+
 def load_settings():
     try:
         with open(SETTINGS) as fh:
@@ -388,9 +400,12 @@ class App:
                             "Options > File settings > User data folder.")
         path = filedialog.askdirectory(title="FL Studio Settings folder")
         if path:
-            if os.path.basename(path) != "Settings" and os.path.isdir(os.path.join(path, "Settings")):
-                path = os.path.join(path, "Settings")
-            self.settings["fl_settings"] = path
+            found = resolve_settings_folder(path)
+            if not found:
+                messagebox.showerror(APP_NAME, "That folder doesn't look like FL Studio's Settings folder. "
+                                     "Pick the folder named 'Settings' inside Image-Line > FL Studio.")
+                return
+            self.settings["fl_settings"] = found
             save_settings(self.settings)
             self.refresh_checks()
 
