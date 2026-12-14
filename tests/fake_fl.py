@@ -24,6 +24,8 @@ class FakeFL:
         self.ch_plugins = {0: {"name": "FLEX", "params": [0.5] * plugin_params}}
         self.fx_plugins = {(1, 0): {"name": "Fruity Reverb 2", "params": [0.25] * plugin_params}}
         self.current_pattern = 1
+        self.steps = {}  # (pattern, channel, pos) -> bool
+        self.pl_tracks = [{"name": "Track %d" % i, "color": 0} for i in range(1, 6)]
         self.selected_channel = 0
         self.sent = []  # SysEx messages the script sent
         self.script = self._load()
@@ -88,6 +90,8 @@ class FakeFL:
         ch.setChannelColor = lambda i, c, g=False: fl.channels[i].__setitem__("color", c)
         ch.getTargetFxTrack = lambda i, g=False: fl.channels[i]["fx"]
         ch.setTargetFxTrack = lambda i, t, g=False: fl.channels[i].__setitem__("fx", t)
+        ch.getGridBit = lambda i, pos, g=False: fl.steps.get((fl.current_pattern, i, pos), False)
+        ch.setGridBit = lambda i, pos, v, g=False: fl.steps.__setitem__((fl.current_pattern, i, pos), bool(v))
         ch.selectedChannel = lambda canBeNone=False, offset=0, indexGlobal=False: fl.selected_channel
         m["channels"] = ch
 
@@ -98,7 +102,22 @@ class FakeFL:
         pat.setPatternName = lambda i, n: fl.patterns[i].__setitem__("name", n)
         pat.getPatternColor = lambda i: fl.patterns[i]["color"]
         pat.setPatternColor = lambda i, c: fl.patterns[i].__setitem__("color", c)
+        pat.getPatternLength = lambda i: 4
+
+        def jumpToPattern(i):
+            if i not in fl.patterns:
+                fl.patterns[i] = {"name": "Pattern %d" % i, "color": 0}
+            fl.current_pattern = i
+        pat.jumpToPattern = jumpToPattern
         m["patterns"] = pat
+
+        pl_mod = types.ModuleType("playlist")
+        pl_mod.trackCount = lambda: len(fl.pl_tracks)
+        pl_mod.getTrackName = lambda i: fl.pl_tracks[i - 1]["name"]
+        pl_mod.setTrackName = lambda i, n: fl.pl_tracks[i - 1].__setitem__("name", n)
+        pl_mod.getTrackColor = lambda i: fl.pl_tracks[i - 1]["color"]
+        pl_mod.setTrackColor = lambda i, c: fl.pl_tracks[i - 1].__setitem__("color", c)
+        m["playlist"] = pl_mod
 
         pl = types.ModuleType("plugins")
 
@@ -116,7 +135,7 @@ class FakeFL:
         return m
 
     def _load(self):
-        saved = {k: sys.modules.get(k) for k in ("midi", "device", "general", "mixer", "channels", "patterns", "plugins")}
+        saved = {k: sys.modules.get(k) for k in ("midi", "device", "general", "mixer", "channels", "patterns", "plugins", "playlist")}
         sys.modules.update(self._modules())
         try:
             spec = importlib.util.spec_from_file_location("flm_device_%d" % id(self), SCRIPT)

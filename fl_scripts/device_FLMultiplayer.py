@@ -17,6 +17,7 @@ import general
 import midi
 import mixer
 import patterns
+import playlist
 import plugins
 
 # ---------------------------------------------------------------------------
@@ -32,6 +33,10 @@ CHUNK = 200
 # Plugins with more parameters than this only have their first N synced.
 # Wrapped VSTs report thousands of slots, most of them unused.
 MAX_PARAMS = 512
+# Step sequencer: most steps synced per channel in the current pattern.
+MAX_STEPS = 64
+# Playlist tracks whose name and color are synced.
+MAX_PLAYLIST_TRACKS = 100
 
 SYSEX_HEAD = bytes([0xF0, 0x7D, 0x46, 0x4D])  # 0x7D = non-commercial, then "FM"
 SEP = "\t"
@@ -49,6 +54,8 @@ out_seq = 0
 in_parts = {}       # seq -> {idx: text}
 last_ctx = ""
 publishing = False  # True while doing a full "publish" scan
+pending_steps = {}  # pattern -> {key: value}: steps for patterns that aren't open here
+last_pattern = -1
 
 
 def clean(text):
@@ -161,6 +168,17 @@ def read(key):
             return fmt(patterns.getPatternName(i)), ""
         if p[1] == "color":
             return fmt(patterns.getPatternColor(i)), ""
+    if kind == "pl":  # playlist track: pl.<attr>.<track>
+        i = int(p[2])
+        if p[1] == "name":
+            return fmt(playlist.getTrackName(i)), ""
+        if p[1] == "color":
+            return fmt(playlist.getTrackColor(i)), ""
+    if kind == "step":  # step sequencer: step.<pattern>.<channel>.<position>
+        pat, ch, pos = int(p[1]), int(p[2]), int(p[3])
+        if pat != patterns.patternNumber() or ch >= channels.channelCount(True):
+            return None  # FL only exposes the steps of the pattern that's open
+        return fmt(bool(channels.getGridBit(ch, pos, True))), ""
     if kind == "pc":  # channel plugin parameter: pc.<channel>.<param>
         i, param = int(p[1]), int(p[2])
         if not plugins.isValid(i, -1, True):
@@ -213,10 +231,25 @@ def write(key, value, meta):
             channels.setTargetFxTrack(i, int(value), True)
     elif kind == "pat":
         i = int(p[2])
+        ensure_pattern(i)
         if p[1] == "name":
             patterns.setPatternName(i, value)
         elif p[1] == "color":
             patterns.setPatternColor(i, int(value))
+    elif kind == "pl":
+        i = int(p[2])
+        if p[1] == "name":
+            playlist.setTrackName(i, value)
+        elif p[1] == "color":
+            playlist.setTrackColor(i, int(value))
+    elif kind == "step":
+        pat, ch, pos = int(p[1]), int(p[2]), int(p[3])
+        ensure_pattern(pat)
+        if pat != patterns.patternNumber():
+            # Apply when this person opens that pattern.
+            pending_steps.setdefault(pat, {})[key] = value
+        elif ch < channels.channelCount(True):
+            channels.setGridBit(ch, pos, value == "1", True)
     elif kind == "pc":
         i, param = int(p[1]), int(p[2])
         # Only apply if the same plugin sits in this channel here.
@@ -226,6 +259,28 @@ def write(key, value, meta):
         t, s, param = int(p[1]), int(p[2]), int(p[3])
         if plugins.isValid(t, s) and plugin_meta(t, s) == meta:
             plugins.setParamValue(float(value), param, t, s)
+
+
+def ensure_pattern(index):
+    """Creates pattern `index` (and any before it) if someone else made it."""
+    count = patterns.patternCount()
+    if index <= count or index > count + 50:
+        return
+    current = patterns.patternNumber()
+    for i in range(count + 1, index + 1):
+        patterns.jumpToPattern(i)  # FL creates a pattern when jumping to a new index
+    patterns.jumpToPattern(current)
+
+
+def apply_pending_steps(pat):
+    for key, value in pending_steps.pop(pat, {}).items():
+        try:
+            write(key, value, "")
+            got = read(key)
+            if got is not None:
+                known[key] = got[0]
+        except Exception as e:
+            print("FLM: could not apply", key, e)
 
 
 def build_keys():
@@ -240,6 +295,14 @@ def build_keys():
     for i in range(1, patterns.patternCount() + 1):
         k.append("pat.name.%d" % i)
         k.append("pat.color.%d" % i)
+    for i in range(1, min(playlist.trackCount(), MAX_PLAYLIST_TRACKS) + 1):
+        k.append("pl.name.%d" % i)
+        k.append("pl.color.%d" % i)
+    pat = patterns.patternNumber()
+    steps = min(patterns.getPatternLength(pat) * 4, MAX_STEPS)
+    for ch in range(channels.channelCount(True)):
+        for pos in range(steps):
+            k.append("step.%d.%d.%d" % (pat, ch, pos))
     for i in range(channels.channelCount(True)):
         try:
             if plugins.isValid(i, -1, True):
@@ -286,7 +349,10 @@ def scan(budget, emit=True):
         if known.get(key) != value:
             had = key in known
             known[key] = value
-            if emit and (had or publishing):
+            # Things seen for the first time after syncing (a new pattern, say) are news too,
+            # except steps and plugin knobs, which are first seen whenever a pattern or plugin opens.
+            new_is_news = not key.startswith(("step.", "pc.", "pm."))
+            if emit and (had or publishing or new_is_news):
                 send(SEP.join(("set", key, value, meta)))
     return done
 
@@ -383,8 +449,20 @@ def OnIdle():
         if idle_ticks % 100 == 0:
             send("hello" + SEP + str(general.getVersion()))
         return
+    global last_pattern
     idle_ticks += 1
-    if idle_ticks % REBUILD_EVERY == 0:
+    pat = patterns.patternNumber()
+    if pat != last_pattern:
+        last_pattern = pat
+        apply_pending_steps(pat)
+        build_keys()
+        # Steps of the newly opened pattern: learn them without sending.
+        for key in keys:
+            if key.startswith("step.") and key not in known:
+                got = read(key)
+                if got is not None:
+                    known[key] = got[0]
+    elif idle_ticks % REBUILD_EVERY == 0:
         build_keys()
     scan(SCAN_BUDGET)
     if idle_ticks % 10 == 0:

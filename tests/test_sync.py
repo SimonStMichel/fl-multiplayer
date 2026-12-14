@@ -222,3 +222,50 @@ def test_bridge_stops_retrying_on_bad_code(run):
             b, "ws://127.0.0.1:%d" % server_ports[0], "NOPE-NOPE-00", "", "X", retry=0.1), 5)
         assert b.fatal == "No room with that code."
     run(body)
+
+
+def test_new_pattern_appears_on_other_pc(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        a.fl.patterns[3] = {"name": "Chorus", "color": 0x123456}
+        for _ in range(5):  # the script looks for new patterns every ~2 s (100 idle ticks)
+            await settle()
+        assert 3 in b.fl.patterns
+        assert b.fl.patterns[3]["name"] == "Chorus"
+        assert b.fl.patterns[3]["color"] == 0x123456
+        assert b.fl.current_pattern == 1  # B stays where they were
+    run(body)
+
+
+def test_step_sequencer_syncs(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        a.fl.steps[(1, 0, 4)] = True
+        a.fl.steps[(1, 2, 12)] = True
+        await settle()
+        assert b.fl.steps.get((1, 0, 4)) is True
+        assert b.fl.steps.get((1, 2, 12)) is True
+        # A edits pattern 2 while B is still on pattern 1: B gets it on opening pattern 2
+        a.fl.current_pattern = 2
+        await settle()
+        a.fl.steps[(2, 1, 0)] = True
+        await settle()
+        assert (2, 1, 0) not in b.fl.steps
+        b.fl.current_pattern = 2
+        await settle()
+        assert b.fl.steps.get((2, 1, 0)) is True
+        # and opening a pattern doesn't send B's old steps back over A's
+        assert a.fl.steps.get((2, 1, 0)) is True
+    run(body)
+
+
+def test_playlist_track_names_sync(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        a.fl.pl_tracks[2]["name"] = "Vocals"
+        await settle()
+        assert b.fl.pl_tracks[2]["name"] == "Vocals"
+    run(body)

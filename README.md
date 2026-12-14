@@ -18,10 +18,12 @@ so those sync in a different way (see "What syncs").
 | Tempo | Live |
 | Mixer tracks: volume, pan, mute, name, color | Live |
 | Channels: volume, pan, pitch, mute, name, color, mixer track | Live |
-| Pattern names and colors | Live |
+| New patterns, pattern names and colors | Live (a new pattern shows up within ~2 s) |
+| Step sequencer steps (channel rack) | Live for the pattern you're both on; others get them when they open that pattern |
+| Playlist track names and colors (first 100) | Live |
 | Plugin knobs (channel plugins and mixer effects, first 512 parameters) | Live, only when both people have the same plugin in that spot |
 | Notes in a pattern | One click: **FLM Push notes** in the piano roll sends them, **FLM Pull notes** loads them |
-| Playlist, new channels/patterns/plugins, samples, automation clips | Share the project file (`share` command), everyone reopens it |
+| Playlist clips, new channels/plugins, samples, automation clips | Share the project again, everyone reopens it |
 | Who's in the room and which pattern they're on | Live, in the bridge window |
 
 Edits to the same knob at the same moment end the same for everyone: the server's order decides
