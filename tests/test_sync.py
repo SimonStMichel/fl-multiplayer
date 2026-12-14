@@ -359,3 +359,16 @@ def test_follow_me(run):
         assert b.fl.current_pattern == 2
         assert any(h.startswith("Following A") for h in b.fl.hints)
     run(body)
+
+
+def test_tempo_both_ways_including_decimals(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        a.fl.tempo = 128500  # A sets 128.5 BPM
+        await settle()
+        assert b.fl.tempo == 128500
+        b.fl.tempo = 90000  # then B sets 90
+        await settle()
+        assert a.fl.tempo == 90000
+    run(body)

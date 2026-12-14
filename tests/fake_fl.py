@@ -46,6 +46,7 @@ class FakeFL:
         midi.REC_Tempo = 0x20005
         midi.REC_Control = 1 << 0
         midi.REC_UpdateControl = 1 << 4
+        midi.REC_GetValue = 1 << 1
         midi.PIM_None = 0
         midi.SONGLENGTH_ABSTICKS = 2
         m["midi"] = midi
@@ -61,6 +62,8 @@ class FakeFL:
 
         def processRECEvent(event, value, flags):
             if event == midi.REC_Tempo:
+                if flags & midi.REC_GetValue:
+                    return fl.tempo
                 fl.tempo = value
             return value
         general.processRECEvent = processRECEvent
@@ -68,7 +71,7 @@ class FakeFL:
 
         mixer = types.ModuleType("mixer")
         mixer.trackCount = lambda: len(fl.tracks)
-        mixer.getCurrentTempo = lambda asInt=False: fl.tempo if asInt else fl.tempo / 1000
+        mixer.getCurrentTempo = lambda asInt=False: fl.tempo // 1000 if asInt else fl.tempo / 1000
         mixer.getTrackVolume = lambda i, mode=0: fl.tracks[i]["vol"]
         mixer.setTrackVolume = lambda i, v, pick=0: fl.tracks[i].__setitem__("vol", round(v, 4))
         mixer.getTrackPan = lambda i: fl.tracks[i]["pan"]

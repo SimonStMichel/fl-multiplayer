@@ -24,6 +24,7 @@ sys.path.insert(0, HERE)
 from protocol import SEP, SysexCodec, clean, make_pull_file, read_push_file  # noqa: E402
 
 TO_FL = "FLM to FL"
+NEEDS_SERVER_VERSION = 3
 FROM_FL = "FLM from FL"
 DEFAULT_HOME = os.path.join(os.path.expanduser("~"), "Documents", "FLMultiplayer")
 
@@ -172,6 +173,11 @@ class Bridge:
             self.emit("people", msg.get("people", []))
             names = ", ".join(p["name"] for p in msg.get("people", []))
             self.note("Joined the room. Here now: %s" % names)
+            if int(msg.get("version", 1)) < NEEDS_SERVER_VERSION:
+                text = ("The room server is out of date, so Play together and Live keys won't work. "
+                        "Whoever runs it: pull the latest code and redeploy it.")
+                self.note(text)
+                self.emit("alert", text)
             if msg.get("project"):
                 p = msg["project"]
                 if p["by"] != self.name:

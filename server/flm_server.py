@@ -24,6 +24,8 @@ import websockets
 
 log = logging.getLogger("flm-server")
 
+# Bumped whenever clients need new server features (apps warn when the server is older).
+SERVER_VERSION = 3  # 2: live keys; 3: play together (clock sync, transport)
 MAX_MESSAGE = 256 * 1024 * 1024  # project files can be large
 ROOM_NAME = re.compile(r"^[A-Za-z0-9 _.-]{1,40}$")
 ROOM_IDLE_DAYS = 30
@@ -190,7 +192,7 @@ class Server:
             room.clients[client.id] = client
             room.last_used = time.time()
             await self.send(client, {
-                "t": "welcome", "you": client.id, "first": first, "room": room.name,
+                "t": "welcome", "you": client.id, "first": first, "room": room.name, "version": SERVER_VERSION,
                 "state": room.state, "notes": room.notes,
                 "project": {k: v for k, v in room.project.items() if k != "data"} if room.project else None,
                 "people": self.people(room),

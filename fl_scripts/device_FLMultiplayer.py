@@ -132,12 +132,27 @@ def plugin_meta(index, slot):
         return ""
 
 
+def read_tempo():
+    """The project tempo as BPM * 1000, the unit REC_Tempo uses.
+
+    Read straight from the tempo control. mixer.getCurrentTempo(True) is whole BPM
+    (not * 1000), which made tempo changes arrive 1000x too small.
+    """
+    try:
+        v = int(general.processRECEvent(midi.REC_Tempo, 0, midi.REC_GetValue))
+        if 10000 <= v <= 1000000:
+            return v
+    except Exception:
+        pass
+    return int(round(mixer.getCurrentTempo(False) * 1000))
+
+
 def read(key):
     """Returns (value_text, meta) for a key, or None if it no longer exists."""
     p = key.split(".")
     kind = p[0]
     if kind == "tempo":
-        return fmt(mixer.getCurrentTempo(True)), ""
+        return str(read_tempo()), ""
     if kind == "mix":
         i = int(p[2])
         attr = p[1]
