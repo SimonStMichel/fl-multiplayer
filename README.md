@@ -52,6 +52,9 @@ virtual MIDI port, the same way hardware controllers talk to FL.
 5. Click **Share my project...** to send everyone the song; they get a pop-up to open it in FL.
 6. Make music. Knobs, faders and tempo move live. For notes, use **FLM Push notes** /
    **FLM Pull notes** in the piano roll; the app shows a yellow alert when there's something to pull.
+7. **Live keys jam:** pick your MIDI keyboard in the app and click **Share** (turn it off in FL's MIDI
+   settings first). You still hear and record yourself in FL; friends hear you live, on the channel
+   you have selected, with "Alex is playing Bass" in their FL hint bar.
 
 Someone has to run the room server once: see [docs/hosting.md](docs/hosting.md).
 

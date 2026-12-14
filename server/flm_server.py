@@ -223,6 +223,11 @@ class Server:
             room.notes[key] = entry
             room.dirty = True
             await self.broadcast(room, {"t": "notes", "key": key, **entry})
+        elif t == "note":
+            # Live keys: relay to everyone else right away; nothing is stored.
+            msg = json.dumps({"t": "note", "n": int(msg["n"]) & 127, "v": int(msg["v"]) & 127,
+                              "ch": int(msg.get("ch", -1)), "by": client.id})
+            await asyncio.gather(*(self._raw(c, msg) for c in list(room.clients.values()) if c is not client))
         elif t == "ctx":
             client.ctx = msg.get("ctx", {})
             await self.broadcast(room, {"t": "people", "people": self.people(room)})

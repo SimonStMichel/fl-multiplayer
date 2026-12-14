@@ -285,3 +285,22 @@ def test_collaborator_changes_show_in_fl_hint_and_highlight(run):
         people = server.rooms["JAM"].clients.values()
         assert all(c.ctx.get("window") == "Mixer" for c in people)
     run(body)
+
+
+def test_live_keys_jam(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        local = []
+        a.bridge.fl_note_out = lambda n, v: local.append((n, v))
+        a.fl.selected_channel = 2  # A plays on channel 2 (say, the bass)
+        await settle()
+        b.fl.hints.clear()
+        await a.bridge.local_note(60, 100)
+        await a.bridge.local_note(60, 0)
+        await settle()
+        assert local == [(60, 100), (60, 0)]          # A hears themselves through FL
+        assert b.fl.played == [(2, 60, 100), (2, 60, 0)]  # B hears A on A's channel
+        assert a.fl.played == []                      # no echo back to A
+        assert any(h.startswith("A is playing Chan 2") for h in b.fl.hints)
+    run(body)

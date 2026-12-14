@@ -30,6 +30,7 @@ class FakeFL:
         self.sent = []  # SysEx messages the script sent
         self.hints = []
         self.flashes = []
+        self.played = []  # (channel, note, velocity) from channels.midiNoteOn
         self.script = self._load()
 
     # -- build fake modules -------------------------------------------------
@@ -94,6 +95,7 @@ class FakeFL:
         ch.setTargetFxTrack = lambda i, t, g=False: fl.channels[i].__setitem__("fx", t)
         ch.getGridBit = lambda i, pos, g=False: fl.steps.get((fl.current_pattern, i, pos), False)
         ch.setGridBit = lambda i, pos, v, g=False: fl.steps.__setitem__((fl.current_pattern, i, pos), bool(v))
+        ch.midiNoteOn = lambda i, n, v, c=-1: fl.played.append((i, n, v))
         ch.selectedChannel = lambda canBeNone=False, offset=0, indexGlobal=False: fl.selected_channel
         m["channels"] = ch
 

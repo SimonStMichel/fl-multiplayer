@@ -348,6 +348,18 @@ def show_activity(author, key, value):
         pass
 
 
+def show_playing(author, ch):
+    target = ("ch", ch)
+    if idle_ticks - last_flash.get(target, -999) < 25:
+        return
+    last_flash[target] = idle_ticks
+    try:
+        ui.setHintMsg("%s is playing %s" % (author, channels.getChannelName(ch, True)))
+        ui.crDisplayRect(0, ch, 16, 1, FLASH_MS)
+    except Exception:
+        pass
+
+
 def build_keys():
     global keys
     k = ["tempo"]
@@ -473,6 +485,15 @@ def handle(text):
                 known[key] = got[0]
         except Exception as e:
             print("FLM: could not apply", key, e)
+    elif cmd == "note" and len(parts) >= 4:
+        # A collaborator's keyboard: play it on the channel they have selected.
+        ch, note, vel = int(parts[1]), int(parts[2]), int(parts[3])
+        author = parts[4] if len(parts) > 4 else ""
+        if ch < 0 or ch >= channels.channelCount(True):
+            ch = channels.selectedChannel(False, 0, True)
+        channels.midiNoteOn(ch, note, vel)
+        if vel and author:
+            show_playing(author, ch)
     elif cmd == "sync":
         # "sync adopt": we already received the room's values, take FL as-is
         #               from here on (no echo of the whole project).

@@ -58,6 +58,7 @@ class Bridge:
         self.synced = False
         self.ctx = None      # dict from FL: pat, ch, pat_name, ch_name, ppq, window
         self.people = {}     # client id -> name, to label others' changes in FL
+        self.fl_note_out = None  # function(note, velocity): plain MIDI note into FL
         self.events = []     # human-readable log, also used by tests
         self.room = None
         self.fatal = None    # set when the server refuses us (bad code): stop retrying
@@ -160,7 +161,9 @@ class Bridge:
             self.note("Joined the room. Here now: %s" % names)
             if msg.get("project"):
                 p = msg["project"]
-                self.note("Shared project in this room: %s (from %s). Type 'get' to download it." % (p["name"], p["by"]))
+                if p["by"] != self.name:
+                    self.note("Downloading the shared project %s (from %s)..." % (p["name"], p["by"]))
+                    await self.server({"t": "get_project"})
             if not self.fl_ready:
                 # Ask the script to introduce itself in case FL was already open.
                 self.fl("ping")
@@ -177,6 +180,12 @@ class Bridge:
                 return
             if self.synced:
                 self.fl("set", key, value, meta, self.people.get(msg.get("by"), ""))
+        elif t == "note":
+            if msg.get("by") != self.me and self.synced:
+                who = self.people.get(msg.get("by"), "")
+                self.fl("note", msg.get("ch", -1), msg["n"], msg["v"], who)
+                if msg["v"] and who:
+                    self.emit("playing", who)
         elif t == "notes":
             key = msg["key"]
             self.notes[key] = msg
@@ -203,11 +212,21 @@ class Bridge:
             self.mirror.clear()
             self.notes.clear()
             self.pending.clear()
-            self.note("%s started fresh with their project. Open the same project, then type 'resync'." % msg["by"])
+            self.note("%s made their project the room's version. You'll get their values automatically. "
+                      "If you don't have that same project open, ask them to share it." % msg["by"])
         elif t == "error":
             self.fatal = msg["msg"]
             self.note("Server said: %s" % msg["msg"])
             self.emit("error", msg["msg"])
+
+    # -- live keys ---------------------------------------------------------------------
+
+    async def local_note(self, note, velocity):
+        """A key on this person's keyboard: play it in their FL and send it to the room."""
+        if self.fl_note_out:
+            self.fl_note_out(note, velocity)  # plain MIDI, so FL plays and records it like a keyboard
+        ch = int(self.ctx["ch"]) if self.ctx and self.ctx["ch"].lstrip("-").isdigit() else -1
+        await self.server({"t": "note", "n": note, "v": velocity, "ch": ch})
 
     # -- notes through the exchange folder ----------------------------------------
 
@@ -316,6 +335,10 @@ class MidiLink:
 
     def send(self, data):
         self.out_port.send(self.mido.Message("sysex", data=list(data[1:-1])))
+
+    def send_note(self, note, velocity):
+        kind = "note_on" if velocity else "note_off"
+        self.out_port.send(self.mido.Message(kind, note=note & 127, velocity=velocity & 127))
 
     def close(self):
         for p in (self.in_port, self.out_port):

@@ -251,6 +251,18 @@ class App:
         ttk.Button(buttons, text="Use my version", command=self.publish).pack(side="left", padx=6)
         ttk.Button(buttons, text="Leave room", command=self.leave).pack(side="right")
 
+        jam = ttk.LabelFrame(f, text="Live keys jam", padding=8)
+        jam.pack(fill="x", pady=(4, 6))
+        ttk.Label(jam, text="Your keyboard:").pack(side="left")
+        self.kb_var = tk.StringVar()
+        self.kb_combo = ttk.Combobox(jam, textvariable=self.kb_var, state="readonly", width=22,
+                                     postcommand=self.refresh_keyboards)
+        self.kb_combo.pack(side="left", padx=6)
+        self.kb_btn = ttk.Button(jam, text="Share", command=self.toggle_keys)
+        self.kb_btn.pack(side="left")
+        self.keyboard = None
+        self.last_playing = {}
+
         self.log = tk.Text(f, width=56, height=12, wrap="word", state="disabled", relief="flat",
                            background="#f4f4f4", foreground="#1d1d1f", insertbackground="#1d1d1f")
         self.log.pack(fill="both", expand=True)
@@ -457,6 +469,8 @@ class App:
         self.bridge = Bridge(link.send if link else (lambda data: None), name=name)
         self.bridge.listener = self.post
         if link:
+            self.bridge.fl_note_out = link.send_note
+        if link:
             await run_bridge(self.bridge, link, server, room, create=create)
         else:
             await flm_bridge.connect_loop(self.bridge, server, room, "", name, create=create)
@@ -501,8 +515,64 @@ class App:
                 open_with_system(payload["path"])
         elif kind == "error":
             messagebox.showerror(APP_NAME, payload)
+        elif kind == "playing":
+            import time
+            now = time.time()
+            if now - self.last_playing.get(payload, 0) > 8:
+                self.last_playing[payload] = now
+                self.write_log("🎹 %s is playing" % payload)
         elif kind == "ended":
             self.show(self.home)
+
+    # -- live keys -----------------------------------------------------------------------
+
+    def refresh_keyboards(self):
+        try:
+            import mido
+            names = [n for n in mido.get_input_names() if not n.startswith(("FLM to FL", "FLM from FL"))]
+        except Exception:
+            names = []
+        self.kb_combo["values"] = names or ["(no MIDI keyboard found)"]
+
+    def toggle_keys(self):
+        if self.keyboard is not None:
+            try:
+                self.keyboard.close()
+            except Exception:
+                pass
+            self.keyboard = None
+            self.kb_btn.config(text="Share")
+            self.write_log("Stopped sharing your keyboard. Turn it back on in FL's MIDI settings to play solo.")
+            return
+        name = self.kb_var.get()
+        if not name or name.startswith("("):
+            messagebox.showinfo(APP_NAME, "Plug in a MIDI keyboard and pick it from the list.")
+            return
+        if not self.bridge:
+            return
+        if not messagebox.askokcancel(
+                APP_NAME, "FL Multiplayer will take over '%s' and pass it on to FL Studio, so you still "
+                "hear (and can record) yourself, and your friends hear you live.\n\n"
+                "First, in FL Studio's MIDI settings, turn OFF '%s' in the Input list "
+                "(otherwise you'd hear every note twice, or on Windows it can't be shared).\n\n"
+                "Done that?" % (name, name)):
+            return
+        import mido
+        loop, bridge = self.worker.loop, self.bridge
+
+        def on_key(msg):
+            if msg.type in ("note_on", "note_off"):
+                vel = msg.velocity if msg.type == "note_on" else 0
+                asyncio.run_coroutine_threadsafe(bridge.local_note(msg.note, vel), loop)
+
+        try:
+            self.keyboard = mido.open_input(name, callback=on_key)
+        except Exception as e:
+            messagebox.showerror(APP_NAME, "Couldn't open '%s': %s\n\nIs it still turned on in FL's MIDI "
+                                 "settings? Turn it off there, then try again." % (name, e))
+            return
+        self.kb_btn.config(text="Stop")
+        self.write_log("Sharing '%s'. Your friends hear you on the channel you have selected in FL." % name)
 
     # -- room actions ------------------------------------------------------------------
 
@@ -531,6 +601,8 @@ class App:
             self.worker.submit(self.bridge.command("publish"))
 
     def leave(self):
+        if self.keyboard is not None:
+            self.toggle_keys()
         if self.session:
             self.session.cancel()
             self.worker.loop.call_soon_threadsafe(self.cancel_all)
