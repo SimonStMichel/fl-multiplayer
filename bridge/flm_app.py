@@ -276,7 +276,12 @@ class App:
     # -- checks ----------------------------------------------------------------
 
     def refresh_checks(self):
-        settings_dir = fl_settings_dir(self.settings.get("fl_settings"))
+        saved = self.settings.get("fl_settings")
+        if saved:
+            # Fix up folders saved by older builds (e.g. "Image-Line" instead of its Settings folder).
+            saved = resolve_settings_folder(saved) or None
+            self.settings["fl_settings"] = saved
+        settings_dir = fl_settings_dir(saved)
         if os.path.isdir(settings_dir):
             try:
                 hw, _ = flm_bridge.install_scripts(settings_dir)
