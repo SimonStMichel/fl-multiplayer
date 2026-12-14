@@ -181,7 +181,7 @@ class App:
         checks.pack(fill="x")
         self.scripts_label = ttk.Label(checks, text="", wraplength=300)
         self.scripts_label.grid(row=0, column=0, sticky="w")
-        self.scripts_btn = ttk.Button(checks, text="Find FL Studio...", command=self.pick_fl_settings)
+        self.scripts_btn = ttk.Button(checks, text="Change folder...", command=self.pick_fl_settings)
         self.scripts_btn.grid(row=0, column=1, sticky="e")
         self.ports_label = ttk.Label(checks, text="", wraplength=300)
         self.ports_label.grid(row=1, column=0, sticky="w", pady=(6, 0))
@@ -271,7 +271,6 @@ class App:
                 self.scripts_label.config(text="✓ FL Studio scripts installed in %s. If FL doesn't list "
                                           "'FL Multiplayer', click 'Update MIDI scripts' in its MIDI settings "
                                           "or restart FL." % hw)
-                self.scripts_btn.grid_remove()
             except OSError as e:
                 self.scripts_label.config(text="✗ Couldn't install FL scripts: %s" % e)
                 self.scripts_btn.grid()
