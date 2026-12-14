@@ -19,6 +19,7 @@ import mixer
 import patterns
 import playlist
 import plugins
+import transport
 import ui
 
 # ---------------------------------------------------------------------------
@@ -57,6 +58,8 @@ last_ctx = ""
 publishing = False  # True while doing a full "publish" scan
 pending_steps = {}  # pattern -> {key: value}: steps for patterns that aren't open here
 last_pattern = -1
+last_playing = None   # transport state we last saw
+expect_playing = None  # state a collaborator's Play/Stop is about to cause (don't echo it)
 last_flash = {}     # highlight target -> idle tick it was last shown
 FLASH_MS = 1500
 
@@ -360,6 +363,53 @@ def show_playing(author, ch):
         pass
 
 
+def remote_transport(parts):
+    """A collaborator pressed Play or Stop: do the same here, at the same spot."""
+    global expect_playing
+    action = parts[1]
+    who = parts[5] if len(parts) > 5 else ""
+    if action == "play":
+        pos, mode, pat = int(float(parts[2])), int(parts[3]), int(parts[4])
+        if transport.getLoopMode() != mode:
+            transport.setLoopMode()  # toggles between pattern and song
+        if mode == 0 and pat != patterns.patternNumber() and pat <= patterns.patternCount():
+            patterns.jumpToPattern(pat)
+        transport.setSongPos(pos, midi.SONGLENGTH_ABSTICKS)
+        if not transport.isPlaying():
+            expect_playing = True
+            transport.start()
+        hint = "%s pressed Play" % who
+    else:
+        if transport.isPlaying():
+            expect_playing = False
+            transport.stop()
+        hint = "%s pressed Stop" % who
+    try:
+        if who:
+            ui.setHintMsg(hint)
+    except Exception:
+        pass
+
+
+def watch_transport():
+    """Tells the room when this person presses Play or Stop in FL."""
+    global last_playing, expect_playing
+    playing = bool(transport.isPlaying())
+    if playing == last_playing:
+        return
+    last_playing = playing
+    if expect_playing is not None and playing == expect_playing:
+        expect_playing = None  # we caused this one
+        return
+    expect_playing = None
+    if playing:
+        send(SEP.join(("transport", "play", str(transport.getSongPos(midi.SONGLENGTH_ABSTICKS)),
+                       str(transport.getLoopMode()), str(patterns.patternNumber()),
+                       "%.3f" % mixer.getCurrentTempo(False), str(general.getRecPPQ()))))
+    else:
+        send(SEP.join(("transport", "stop")))
+
+
 def build_keys():
     global keys
     k = ["tempo"]
@@ -494,6 +544,17 @@ def handle(text):
         channels.midiNoteOn(ch, note, vel)
         if vel and author:
             show_playing(author, ch)
+    elif cmd == "transport" and len(parts) >= 2:
+        remote_transport(parts)
+    elif cmd == "follow" and len(parts) >= 2:
+        pat = int(parts[1])
+        who = parts[2] if len(parts) > 2 else ""
+        if pat != patterns.patternNumber() and pat <= patterns.patternCount():
+            patterns.jumpToPattern(pat)
+            try:
+                ui.setHintMsg("Following %s: %s" % (who, patterns.getPatternName(pat)))
+            except Exception:
+                pass
     elif cmd == "sync":
         # "sync adopt": we already received the room's values, take FL as-is
         #               from here on (no echo of the whole project).
@@ -504,6 +565,8 @@ def handle(text):
         full_scan(emit=publishing)
         publishing = False
         linked = True
+        global last_playing
+        last_playing = bool(transport.isPlaying())
         send("synced" + SEP + str(len(keys)))
         send_context()
     elif cmd == "unlink":
@@ -557,6 +620,7 @@ def OnIdle():
                     known[key] = got[0]
     elif idle_ticks % REBUILD_EVERY == 0:
         build_keys()
+    watch_transport()
     scan(SCAN_BUDGET)
     if idle_ticks % 10 == 0:
         send_context()

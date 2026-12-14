@@ -228,6 +228,13 @@ class Server:
             msg = json.dumps({"t": "note", "n": int(msg["n"]) & 127, "v": int(msg["v"]) & 127,
                               "ch": int(msg.get("ch", -1)), "by": client.id})
             await asyncio.gather(*(self._raw(c, msg) for c in list(room.clients.values()) if c is not client))
+        elif t == "time":
+            await self.send(client, {"t": "time", "c": msg.get("c"), "s": time.time()})
+        elif t == "transport":
+            out = {k: msg.get(k) for k in ("action", "pos", "mode", "pat", "tempo", "ppq", "t0")}
+            out.update(t="transport", by=client.id)
+            data = json.dumps(out)
+            await asyncio.gather(*(self._raw(c, data) for c in list(room.clients.values()) if c is not client))
         elif t == "ctx":
             client.ctx = msg.get("ctx", {})
             await self.broadcast(room, {"t": "people", "people": self.people(room)})

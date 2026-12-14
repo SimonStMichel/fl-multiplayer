@@ -326,3 +326,36 @@ def test_use_my_version_can_be_undone(run):
         assert a.fl.tracks[3]["name"] == "B's bass"
         assert os.listdir(os.path.join(b.bridge.home, "snapshots"))
     run(body)
+
+
+def test_play_together(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        await settle()
+        a.fl.loop_mode = 1
+        a.fl.song_pos = 384
+        a.fl.playing = True  # A presses Play
+        await settle()
+        assert b.fl.playing is True
+        assert b.fl.loop_mode == 1
+        # B starts where A's song is now: at least A's start, plus the time the message took
+        assert 384 <= b.fl.song_pos < 384 + 5 * 140 / 60 * 96
+        assert not a.fl.played  # and A isn't told to start again
+        b.fl.playing = False  # B presses Stop
+        await settle()
+        assert a.fl.playing is False
+    run(body)
+
+
+def test_follow_me(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        b.bridge.set_follow(a.bridge.me)
+        a.fl.current_pattern = 2
+        for _ in range(2):
+            await settle()
+        assert b.fl.current_pattern == 2
+        assert any(h.startswith("Following A") for h in b.fl.hints)
+    run(body)

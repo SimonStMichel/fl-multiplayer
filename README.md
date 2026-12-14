@@ -25,6 +25,8 @@ so those sync in a different way (see "What syncs").
 | Notes in a pattern | One click: **FLM Push notes** in the piano roll sends them, **FLM Pull notes** loads them |
 | Playlist clips, new channels/plugins, samples, automation clips | Share the project again, everyone reopens it |
 | Who's in the room, which FL window and pattern they're in | Live, in the app |
+| Play / Stop | Press Play in your FL and everyone's FL plays from the same spot, in time (clock-synced). Toggle "Play/Stop together" in the app |
+| Follow mode | Pick a person under "Follow" and your FL opens whatever pattern they open |
 | What your friend just changed | Inside FL, like a hardware controller: their name and the change in FL's hint bar, and FL's highlight box on the mixer track or channel they touched |
 
 Edits to the same knob at the same moment end the same for everyone: the server's order decides

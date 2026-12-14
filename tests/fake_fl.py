@@ -30,7 +30,10 @@ class FakeFL:
         self.sent = []  # SysEx messages the script sent
         self.hints = []
         self.flashes = []
-        self.played = []  # (channel, note, velocity) from channels.midiNoteOn
+        self.played = []
+        self.playing = False
+        self.song_pos = 0
+        self.loop_mode = 0  # 0 pattern, 1 song  # (channel, note, velocity) from channels.midiNoteOn
         self.script = self._load()
 
     # -- build fake modules -------------------------------------------------
@@ -44,6 +47,7 @@ class FakeFL:
         midi.REC_Control = 1 << 0
         midi.REC_UpdateControl = 1 << 4
         midi.PIM_None = 0
+        midi.SONGLENGTH_ABSTICKS = 2
         m["midi"] = midi
 
         device = types.ModuleType("device")
@@ -130,6 +134,16 @@ class FakeFL:
         ui.getFocusedFormCaption = lambda: "Mixer"
         m["ui"] = ui
 
+        tr = types.ModuleType("transport")
+        tr.isPlaying = lambda: fl.playing
+        tr.start = lambda: setattr(fl, "playing", True)
+        tr.stop = lambda: setattr(fl, "playing", False)
+        tr.getLoopMode = lambda: fl.loop_mode
+        tr.setLoopMode = lambda: setattr(fl, "loop_mode", 1 - fl.loop_mode)
+        tr.getSongPos = lambda mode=-1: fl.song_pos
+        tr.setSongPos = lambda pos, mode=-1: setattr(fl, "song_pos", pos)
+        m["transport"] = tr
+
         pl = types.ModuleType("plugins")
 
         def get(index, slot=-1, g=False):
@@ -147,7 +161,7 @@ class FakeFL:
         return m
 
     def _load(self):
-        saved = {k: sys.modules.get(k) for k in ("midi", "device", "general", "mixer", "channels", "patterns", "plugins", "playlist", "ui")}
+        saved = {k: sys.modules.get(k) for k in ("midi", "device", "general", "mixer", "channels", "patterns", "plugins", "playlist", "ui", "transport")}
         sys.modules.update(self._modules())
         try:
             spec = importlib.util.spec_from_file_location("flm_device_%d" % id(self), SCRIPT)

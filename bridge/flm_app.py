@@ -270,6 +270,18 @@ class App:
         self.keyboard = None
         self.last_playing = {}
 
+        together = ttk.LabelFrame(f, text="Together", padding=8)
+        together.pack(fill="x", pady=(0, 6))
+        self.transport_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(together, text="Play/Stop together", variable=self.transport_var,
+                        command=self.set_transport_link).pack(side="left")
+        ttk.Label(together, text="   Follow:").pack(side="left")
+        self.follow_var = tk.StringVar(value="Nobody")
+        self.follow_combo = ttk.Combobox(together, textvariable=self.follow_var, state="readonly", width=14)
+        self.follow_combo.pack(side="left", padx=6)
+        self.follow_combo.bind("<<ComboboxSelected>>", lambda e: self.set_follow())
+        self.people_list = []
+
         self.log = tk.Text(f, width=56, height=12, wrap="word", state="disabled", relief="flat",
                            background="#f4f4f4", foreground="#1d1d1f", insertbackground="#1d1d1f")
         self.log.pack(fill="both", expand=True)
@@ -512,6 +524,9 @@ class App:
                 where = " · ".join(x for x in (ctx.get("window"), ctx.get("pattern")) if x)
                 lines.append("● %s%s" % (p["name"], "  —  " + where if where else ""))
             self.people_label.config(text="In the room:\n" + "\n".join(lines))
+            self.people_list = payload
+            me = self.bridge.me if self.bridge else None
+            self.follow_combo["values"] = ["Nobody"] + [p["name"] for p in payload if p["id"] != me]
         elif kind == "alert":
             self.alert.config(text=payload + "  (click to hide)")
             self.alert.pack(fill="x", pady=(4, 4), before=self.log)
@@ -540,6 +555,20 @@ class App:
                 say_error(detail)
                 messagebox.showerror(APP_NAME, "The room stopped because of an error:\n\n%s: %s\n\n"
                                      "Details were saved to %s" % (type(err).__name__, err, LOG_FILE))
+
+    # -- together -------------------------------------------------------------------------
+
+    def set_transport_link(self):
+        if self.bridge:
+            self.bridge.link_transport = bool(self.transport_var.get())
+
+    def set_follow(self):
+        if not self.bridge:
+            return
+        name = self.follow_var.get()
+        pid = next((p["id"] for p in self.people_list if p["name"] == name and p["id"] != self.bridge.me), None)
+        self.worker.loop.call_soon_threadsafe(self.bridge.set_follow, pid)
+        self.write_log("Following %s: your FL opens the pattern they open." % name if pid else "Not following anyone.")
 
     # -- live keys -----------------------------------------------------------------------
 

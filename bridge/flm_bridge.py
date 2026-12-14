@@ -59,6 +59,11 @@ class Bridge:
         self.ctx = None      # dict from FL: pat, ch, pat_name, ch_name, ppq, window
         self.people = {}     # client id -> name, to label others' changes in FL
         self.fl_note_out = None  # function(note, velocity): plain MIDI note into FL
+        self.link_transport = True   # pressing Play/Stop in FL does it for everyone
+        self.follow_id = None        # person whose pattern this FL follows
+        self._followed_pat = None
+        self.clock_offset = 0.0      # server time - local time
+        self._best_rtt = None
         self.events = []     # human-readable log, also used by tests
         self.room = None
         self.fatal = None    # set when the server refuses us (bad code): stop retrying
@@ -134,8 +139,15 @@ class Bridge:
             self.ctx = {"pat": parts[1], "ch": parts[2], "pat_name": parts[3],
                         "ch_name": parts[4], "ppq": parts[5], "window": parts[6] if len(parts) > 6 else ""}
             self.write_pull()
-            await self.server({"t": "ctx", "ctx": {"pattern": parts[3], "channel": parts[4],
+            await self.server({"t": "ctx", "ctx": {"pattern": parts[3], "channel": parts[4], "pat": parts[1],
                                                    "window": self.ctx["window"]}})
+        elif cmd == "transport" and len(parts) >= 2:
+            if self.synced and self.link_transport and self.ws is not None:
+                msg = {"t": "transport", "action": parts[1], "t0": self.server_now()}
+                if parts[1] == "play" and len(parts) >= 7:
+                    msg.update(pos=float(parts[2]), mode=int(parts[3]), pat=int(parts[4]),
+                               tempo=float(parts[5]), ppq=int(parts[6]))
+                await self.server(msg)
         elif cmd == "bye":
             self.fl_ready = False
             self.synced = False
@@ -156,6 +168,7 @@ class Bridge:
             self.room = msg.get("room", self.room)
             self.people = {p["id"]: p["name"] for p in msg.get("people", [])}
             self.emit("room", self.room)
+            asyncio.ensure_future(self.sync_clock())
             self.emit("people", msg.get("people", []))
             names = ", ".join(p["name"] for p in msg.get("people", []))
             self.note("Joined the room. Here now: %s" % names)
@@ -180,6 +193,25 @@ class Bridge:
                 return
             if self.synced:
                 self.fl("set", key, value, meta, self.people.get(msg.get("by"), ""))
+        elif t == "time":
+            import time as _t
+            now = _t.time()
+            rtt = now - float(msg["c"])
+            if self._best_rtt is None or rtt < self._best_rtt:
+                self._best_rtt = rtt
+                self.clock_offset = float(msg["s"]) - (float(msg["c"]) + rtt / 2)
+        elif t == "transport":
+            if msg.get("by") == self.me or not (self.synced and self.link_transport):
+                return
+            who = self.people.get(msg.get("by"), "")
+            if msg.get("action") == "play":
+                # They started a moment ago: start where their song is *now*.
+                elapsed = max(0.0, min(5.0, self.server_now() - float(msg.get("t0") or 0)))
+                ticks = float(msg["pos"]) + elapsed * float(msg["tempo"]) / 60.0 * int(msg["ppq"])
+                self.fl("transport", "play", int(ticks), msg["mode"], msg["pat"], who)
+            else:
+                self.fl("transport", "stop", "", "", "", who)
+            self.emit("log", "%s pressed %s" % (who, "Play" if msg.get("action") == "play" else "Stop"))
         elif t == "note":
             if msg.get("by") != self.me and self.synced:
                 who = self.people.get(msg.get("by"), "")
@@ -197,6 +229,7 @@ class Bridge:
             self.write_pull()
         elif t == "people":
             self.people = {p["id"]: p["name"] for p in msg["people"]}
+            self.apply_follow(msg["people"])
             names = ", ".join(p["name"] for p in msg["people"])
             if names != getattr(self, "_last_names", None):
                 self._last_names = names
@@ -219,6 +252,33 @@ class Bridge:
             self.fatal = msg["msg"]
             self.note("Server said: %s" % msg["msg"])
             self.emit("error", msg["msg"])
+
+    # -- together: clock, follow -------------------------------------------------------
+
+    def server_now(self):
+        import time as _t
+        return _t.time() + self.clock_offset
+
+    async def sync_clock(self):
+        import time as _t
+        self._best_rtt = None
+        for _ in range(5):
+            await self.server({"t": "time", "c": _t.time()})
+            await asyncio.sleep(0.2)
+
+    def set_follow(self, person_id):
+        self.follow_id = person_id
+        self._followed_pat = None
+
+    def apply_follow(self, people):
+        if self.follow_id is None or not self.synced:
+            return
+        for p in people:
+            if p["id"] == self.follow_id:
+                pat = (p.get("ctx") or {}).get("pat")
+                if pat and pat != self._followed_pat:
+                    self._followed_pat = pat
+                    self.fl("follow", pat, p["name"])
 
     # -- swap snapshots -------------------------------------------------------------------
 
