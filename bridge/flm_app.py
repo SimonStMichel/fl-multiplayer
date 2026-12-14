@@ -267,8 +267,10 @@ class App:
         settings_dir = fl_settings_dir(self.settings.get("fl_settings"))
         if os.path.isdir(settings_dir):
             try:
-                flm_bridge.install_scripts(settings_dir)
-                self.scripts_label.config(text="✓ FL Studio scripts installed")
+                hw, _ = flm_bridge.install_scripts(settings_dir)
+                self.scripts_label.config(text="✓ FL Studio scripts installed in %s. If FL doesn't list "
+                                          "'FL Multiplayer', click 'Update MIDI scripts' in its MIDI settings "
+                                          "or restart FL." % hw)
                 self.scripts_btn.grid_remove()
             except OSError as e:
                 self.scripts_label.config(text="✗ Couldn't install FL scripts: %s" % e)

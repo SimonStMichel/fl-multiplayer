@@ -429,10 +429,44 @@ def scripts_dir():
     return os.path.join(os.path.dirname(HERE), "fl_scripts")
 
 
+def documents_dirs():
+    """Possible Documents folders. On Windows the real one is often moved into OneDrive."""
+    dirs = []
+    if platform.system() == "Windows":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            import uuid
+
+            class GUID(ctypes.Structure):
+                _fields_ = [("d1", wintypes.DWORD), ("d2", wintypes.WORD), ("d3", wintypes.WORD), ("d4", ctypes.c_ubyte * 8)]
+
+            u = uuid.UUID("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}")  # FOLDERID_Documents
+            g = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+            out = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(out)) == 0:
+                dirs.append(out.value)
+                ctypes.windll.ole32.CoTaskMemFree(out)
+        except Exception:
+            pass
+        home = os.path.expanduser("~")
+        for name in os.listdir(home) if os.path.isdir(home) else []:
+            if name.lower().startswith("onedrive"):
+                for docs in ("Documents", "Documenten", "Dokumente", "Documentos"):
+                    dirs.append(os.path.join(home, name, docs))
+    dirs.append(os.path.join(os.path.expanduser("~"), "Documents"))
+    return dirs
+
+
 def fl_settings_dir(override=None):
+    """FL Studio's user-data Settings folder (it holds Hardware and Piano roll scripts)."""
     if override:
         return override
-    return os.path.join(os.path.expanduser("~"), "Documents", "Image-Line", "FL Studio", "Settings")
+    candidates = [os.path.join(d, "Image-Line", "FL Studio", "Settings") for d in documents_dirs()]
+    for c in candidates:
+        if os.path.isdir(c):
+            return c
+    return candidates[0]
 
 
 def install(args):
