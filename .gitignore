@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 rooms/
 .pytest_cache/
+.build-venv/
+build/
+dist/
+*.spec

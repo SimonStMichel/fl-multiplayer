@@ -69,7 +69,10 @@ python bridge/flm_bridge.py run --server ws://localhost:8765 --room ZEPHYR-ORBIT
 ```
 
 Command-line bridge commands: `share <file>`, `get`, `publish`, `resync`, `quit`.
-Apps for Windows and Mac are built by GitHub Actions (`.github/workflows/build-apps.yml`) on every
+To build the app yourself: `./scripts/build_mac.sh` on a Mac, or
+`powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1` on Windows.
+
+Apps for Windows and Mac are also built by GitHub Actions (`.github/workflows/build-apps.yml`) on every
 push to `main`; tag `v0.1.0` etc. to publish a release.
 
 ## Limits

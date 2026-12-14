@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write
 
+# A newer push cancels an older build still running (Mac minutes cost 10x on private repos).
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
