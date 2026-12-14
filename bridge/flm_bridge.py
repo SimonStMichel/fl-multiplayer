@@ -381,9 +381,16 @@ async def run(args):
 async def connect_loop(bridge, url, room, password, name, retry=3, create=False, create_if_missing=False):
     """Stays connected to the server, reconnecting after drops, until refused or cancelled."""
     import websockets
+    # Packaged builds ship a Python without the system CA store, so verify wss://
+    # against certifi's bundle. ws:// (local, no TLS) needs no context, and keeping
+    # the import in this branch means local/test runs don't require certifi.
+    ssl_ctx = None
+    if url.startswith("wss://"):
+        import ssl, certifi
+        ssl_ctx = ssl.create_default_context(cafile=certifi.where())
     while True:
         try:
-            async with websockets.connect(url, max_size=256 * 1024 * 1024, open_timeout=10) as ws:
+            async with websockets.connect(url, ssl=ssl_ctx, max_size=256 * 1024 * 1024, open_timeout=10) as ws:
                 bridge.ws = ws
                 bridge.emit("server", True)
                 await ws.send(json.dumps({"t": "join", "room": room, "password": password, "name": name,

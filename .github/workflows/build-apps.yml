@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pyinstaller websockets mido python-rtmidi
+      - run: pip install pyinstaller websockets mido python-rtmidi certifi
       - name: Bake in the room server address
         shell: bash
         # The FLM_SERVER repo variable wins; otherwise bridge/default_server.txt from the repo is used.
@@ -47,6 +47,7 @@ jobs:
         run: |
           SEP=":"
           pyinstaller --noconfirm --windowed --name "FL Multiplayer" \
+            --collect-all certifi \
             --add-data "fl_scripts${SEP}fl_scripts" \
             --add-data "docs/first-time-setup.md${SEP}docs" \
             --add-data "bridge/default_server.txt${SEP}." \
