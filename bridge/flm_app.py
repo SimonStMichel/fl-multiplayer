@@ -97,6 +97,12 @@ def resolve_settings_folder(path):
     return None
 
 
+TYPING_KEYBOARD = "Computer keyboard (A-K keys)"
+# FL Studio's typing keyboard layout: white keys on A S D F G H J K, black keys on W E T Y U.
+TYPING_KEYS = {"a": 0, "w": 1, "s": 2, "e": 3, "d": 4, "f": 5, "t": 6, "g": 7, "y": 8, "h": 9,
+               "u": 10, "j": 11, "k": 12, "o": 13, "l": 14}
+
+
 def load_settings():
     try:
         with open(SETTINGS) as fh:
@@ -250,6 +256,7 @@ class App:
         ttk.Button(buttons, text="Share my project...", command=self.share).pack(side="left")
         ttk.Button(buttons, text="Use my version", command=self.publish).pack(side="left", padx=6)
         ttk.Button(buttons, text="Leave room", command=self.leave).pack(side="right")
+        self.undo_btn = ttk.Button(buttons, text="Undo swap", command=self.undo_swap)
 
         jam = ttk.LabelFrame(f, text="Live keys jam", padding=8)
         jam.pack(fill="x", pady=(4, 6))
@@ -521,6 +528,8 @@ class App:
             if now - self.last_playing.get(payload, 0) > 8:
                 self.last_playing[payload] = now
                 self.write_log("🎹 %s is playing" % payload)
+        elif kind == "snapshot":
+            self.undo_btn.pack(side="left", padx=6)
         elif kind == "ended":
             self.show(self.home)
             fut = payload
@@ -540,7 +549,52 @@ class App:
             names = [n for n in mido.get_input_names() if not n.startswith(("FLM to FL", "FLM from FL"))]
         except Exception:
             names = []
-        self.kb_combo["values"] = names or ["(no MIDI keyboard found)"]
+        self.kb_combo["values"] = [TYPING_KEYBOARD] + names
+
+    def start_typing_keyboard(self):
+        """Plays notes from this window's keys: for trying the jam without a MIDI keyboard."""
+        loop, bridge, root = self.worker.loop, self.bridge, self.root
+        down = set()
+        state = {"octave": 60}
+
+        def note_for(event):
+            key = (event.keysym or "").lower()
+            if key in TYPING_KEYS:
+                return state["octave"] + TYPING_KEYS[key]
+            return None
+
+        def press(event):
+            key = (event.keysym or "").lower()
+            if key in ("z", "x"):
+                state["octave"] = max(24, min(96, state["octave"] + (-12 if key == "z" else 12)))
+                self.write_log("Octave: C%d" % (state["octave"] // 12 - 1))
+                return
+            n = note_for(event)
+            if n is not None and n not in down:  # ignore key auto-repeat
+                down.add(n)
+                asyncio.run_coroutine_threadsafe(bridge.local_note(n, 100), loop)
+
+        def release(event):
+            n = note_for(event)
+            if n is not None and n in down:
+                down.discard(n)
+                asyncio.run_coroutine_threadsafe(bridge.local_note(n, 0), loop)
+
+        ids = (root.bind("<KeyPress>", press, add="+"), root.bind("<KeyRelease>", release, add="+"))
+
+        class Typing:
+            def close(self_inner):
+                root.unbind("<KeyPress>", ids[0])
+                root.unbind("<KeyRelease>", ids[1])
+                for n in list(down):
+                    asyncio.run_coroutine_threadsafe(bridge.local_note(n, 0), loop)
+
+        self.keyboard = Typing()
+        self.kb_btn.config(text="Stop")
+        self.write_log("Computer keyboard on: click this window, then play A S D F G H J K (black keys "
+                       "W E T Y U, Z/X change octave). You hear it in FL on your selected channel, and so "
+                       "does everyone in the room.")
+        self.root.focus_force()
 
     def toggle_keys(self):
         if self.keyboard is not None:
@@ -553,6 +607,9 @@ class App:
             self.write_log("Stopped sharing your keyboard. Turn it back on in FL's MIDI settings to play solo.")
             return
         name = self.kb_var.get()
+        if name == TYPING_KEYBOARD and self.bridge:
+            self.start_typing_keyboard()
+            return
         if not name or name.startswith("("):
             messagebox.showinfo(APP_NAME, "Plug in a MIDI keyboard and pick it from the list.")
             return
@@ -605,8 +662,16 @@ class App:
     def publish(self):
         if self.bridge and messagebox.askyesno(
                 APP_NAME, "Make the project open in your FL Studio the room's version?\n\n"
+                "Everyone's mixer, knobs, tempo, names and steps change to yours. Notes and the "
+                "playlist aren't touched. The values before the swap are saved, and anyone can "
+                "click 'Undo swap' to bring them back.\n\n"
                 "Do this after everyone has opened the same project file."):
             self.worker.submit(self.bridge.command("publish"))
+
+    def undo_swap(self):
+        if self.bridge and messagebox.askyesno(
+                APP_NAME, "Bring back everyone's values from before the last swap?"):
+            self.worker.submit(self.bridge.command("undo-swap"))
 
     def leave(self):
         if self.keyboard is not None:

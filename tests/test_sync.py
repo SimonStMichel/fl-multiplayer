@@ -304,3 +304,25 @@ def test_live_keys_jam(run):
         assert a.fl.played == []                      # no echo back to A
         assert any(h.startswith("A is playing Chan 2") for h in b.fl.hints)
     run(body)
+
+
+def test_use_my_version_can_be_undone(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        b.fl.tracks[3]["name"] = "B's bass"
+        await settle()
+        assert a.fl.tracks[3]["name"] == "B's bass"
+        # A's FL drifts without syncing (e.g. A reopened an older copy of the song)
+        a.fl.tracks[3]["name"] = "Old bass"
+        a.fl.script.known["mix.name.3"] = "Old bass"
+        await a.bridge.command("publish")
+        await settle()
+        assert b.fl.tracks[3]["name"] == "Old bass"  # the swap overwrote B's value
+        assert b.bridge.snapshot["mix.name.3"][0] == "B's bass"
+        await b.bridge.command("undo-swap")
+        await settle()
+        assert b.fl.tracks[3]["name"] == "B's bass"
+        assert a.fl.tracks[3]["name"] == "B's bass"
+        assert os.listdir(os.path.join(b.bridge.home, "snapshots"))
+    run(body)

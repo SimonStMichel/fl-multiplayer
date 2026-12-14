@@ -209,6 +209,7 @@ class Bridge:
             self.note("Project from %s saved to %s. Open it in FL to work on the same song." % (msg["by"], path))
             self.emit("project", {"path": path, "by": msg["by"], "mine": msg["by"] == self.name})
         elif t == "reset":
+            self.save_snapshot(msg.get("by", "someone"))
             self.mirror.clear()
             self.notes.clear()
             self.pending.clear()
@@ -218,6 +219,34 @@ class Bridge:
             self.fatal = msg["msg"]
             self.note("Server said: %s" % msg["msg"])
             self.emit("error", msg["msg"])
+
+    # -- swap snapshots -------------------------------------------------------------------
+
+    def save_snapshot(self, by):
+        """Keeps the room's values from before a 'Use my version' swap, so it can be undone."""
+        if not self.mirror or getattr(self, "_snap_for", None) == (by, len(self.mirror)):
+            return
+        self._snap_for = (by, len(self.mirror))
+        import time
+        self.snapshot = dict(self.mirror)
+        folder = os.path.join(self.home, "snapshots")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, time.strftime("before-swap-%Y%m%d-%H%M%S.json"))
+        with open(path, "w") as fh:
+            json.dump({"by": by, "values": self.snapshot}, fh)
+        self.note("Saved the values from before %s's swap. Click 'Undo swap' to bring them back." % by)
+        self.emit("snapshot", path)
+
+    async def undo_swap(self):
+        snap = getattr(self, "snapshot", None)
+        if not snap:
+            self.note("There's no swap to undo yet.")
+            return
+        for key, (value, meta) in snap.items():
+            self.fl("set", key, value, meta)
+            self.pending[key] = value
+            await self.server({"t": "set", "key": key, "value": value, "meta": meta})
+        self.note("Brought back %d values from before the swap, for everyone." % len(snap))
 
     # -- live keys ---------------------------------------------------------------------
 
@@ -280,8 +309,11 @@ class Bridge:
             self.note("Shared %s with the room." % path)
         elif cmd == "get":
             await self.server({"t": "get_project"})
+        elif cmd == "undo-swap":
+            await self.undo_swap()
         elif cmd == "publish":
             # Make this FL's project the room's truth.
+            self.save_snapshot(self.name)
             await self.server({"t": "reset"})
             self.mirror.clear()
             self.synced = False
@@ -290,7 +322,7 @@ class Bridge:
             self.synced = False
             self.try_sync()
         else:
-            self.note("Commands: share <file.flp or .zip>, get, publish, resync, quit")
+            self.note("Commands: share <file.flp or .zip>, get, publish, undo-swap, resync, quit")
 
 
 # ---------------------------------------------------------------------------
