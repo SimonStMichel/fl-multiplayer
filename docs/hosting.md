@@ -30,6 +30,14 @@ router changes). Type the address under **Advanced** in the app.
 From the repo folder: `docker compose up -d` (stop with `docker compose down`).
 Rooms are kept in a Docker volume, so they survive restarts. Friends use `ws://<IP>:8765`.
 
+## Option B3: behind Traefik (and a Cloudflare tunnel)
+
+```
+docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
+```
+Point the tunnel at Traefik over plain http (e.g. `http://traefik:80`). Set `FLM_HOST`,
+`FLM_ENTRYPOINT` and `FLM_NETWORK` if yours differ from `flm.simonstmichel.dev`, `web`, `proxy`.
+
 ## Option C: Docker anywhere
 
 ```

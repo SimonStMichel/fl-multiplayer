@@ -1,0 +1,22 @@
+# Run the room server behind an existing Traefik (e.g. reached through a Cloudflare tunnel).
+#   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
+# Optional settings (environment or a .env file next to this file):
+#   FLM_HOST        public hostname           (default flm.simonstmichel.dev)
+#   FLM_ENTRYPOINT  Traefik entrypoint name   (default web)
+#   FLM_NETWORK     Traefik's Docker network  (default proxy)
+services:
+  flm-server:
+    networks:
+      - default
+      - proxy
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${FLM_NETWORK:-proxy}
+      - traefik.http.routers.flm.rule=Host(`${FLM_HOST:-flm.simonstmichel.dev}`)
+      - traefik.http.routers.flm.entrypoints=${FLM_ENTRYPOINT:-web}
+      - traefik.http.services.flm.loadbalancer.server.port=8080
+
+networks:
+  proxy:
+    name: ${FLM_NETWORK:-proxy}
+    external: true
