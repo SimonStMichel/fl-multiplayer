@@ -25,6 +25,11 @@ from protocol import SEP, SysexCodec, clean, make_pull_file, read_push_file  # n
 
 TO_FL = "FLM to FL"
 NEEDS_SERVER_VERSION = 3
+# Build of the app + FL script. Bump it (and SCRIPT_BUILD in the FL script) on
+# every change to what they send each other or the server.
+BUILD = 4
+# Scripting API version from which every feature works (channel global index).
+OLDEST_FULL_API = 33
 FROM_FL = "FLM from FL"
 DEFAULT_HOME = os.path.join(os.path.expanduser("~"), "Documents", "FLMultiplayer")
 
@@ -58,6 +63,10 @@ class Bridge:
         self.fl_ready = False
         self.synced = False
         self.ctx = None      # dict from FL: pat, ch, pat_name, ch_name, ppq, window
+        self.script_build = None  # SCRIPT_BUILD reported by the FL script
+        self.version_warnings = set()
+        self.fl_api = 0       # FL's MIDI scripting API version (general.getVersion())
+        self.fl_version = ""  # FL Studio's own version, e.g. 21.2.3.4004
         self.people = {}     # client id -> name, to label others' changes in FL
         self.fl_note_out = None  # function(note, velocity): plain MIDI note into FL
         self.link_transport = True   # pressing Play/Stop in FL does it for everyone
@@ -122,7 +131,21 @@ class Bridge:
             if self.synced:
                 self.note("FL reloaded a project: syncing it again.")
             else:
-                self.note("FL Studio is connected (version %s)." % (parts[1] if len(parts) > 1 else "?"))
+                self.fl_api = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+                self.fl_version = parts[3] if len(parts) > 3 else ""
+                self.note("FL Studio %s is connected (scripting API %s)."
+                          % (self.fl_version or "", self.fl_api or "?"))
+                self.check_fl_api()
+            build = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+            if build != self.script_build:
+                self.script_build = build
+                if build != BUILD:
+                    text = ("The FL Multiplayer script in FL Studio is %s (this app is build %d). "
+                            "In FL: Options > MIDI settings > Update MIDI scripts, or restart FL Studio."
+                            % ("an older build" if build < BUILD else "a newer build", BUILD))
+                    self.note(text)
+                    self.emit("alert", text)
+                asyncio.ensure_future(self.send_ctx())
             self.fl_ready = True
             self.synced = False
             self.emit("fl", True)
@@ -140,8 +163,7 @@ class Bridge:
             self.ctx = {"pat": parts[1], "ch": parts[2], "pat_name": parts[3],
                         "ch_name": parts[4], "ppq": parts[5], "window": parts[6] if len(parts) > 6 else ""}
             self.write_pull()
-            await self.server({"t": "ctx", "ctx": {"pattern": parts[3], "channel": parts[4], "pat": parts[1],
-                                                   "window": self.ctx["window"]}})
+            await self.send_ctx()
         elif cmd == "transport" and len(parts) >= 2:
             if self.synced and self.link_transport and self.ws is not None:
                 msg = {"t": "transport", "action": parts[1], "t0": self.server_now()}
@@ -154,6 +176,64 @@ class Bridge:
             self.synced = False
             self.emit("fl", False)
             self.note("FL Studio closed or the script was unloaded.")
+
+    def check_fl_api(self):
+        """Says what an older FL Studio can't do (see docs/fl-versions.md)."""
+        api = self.fl_api
+        if not api or api >= OLDEST_FULL_API:
+            return
+        missing = []
+        if api < 4:
+            missing.append("Play together")
+        if api < 7:
+            missing.append("tempo sync")
+        if api < 8:
+            missing.append("plugin knobs and channel pitch")
+        if api < 13:
+            missing.append("highlights of what others change")
+        text = "Your FL Studio is older (scripting API %d)." % api
+        if missing:
+            text += " These won't work: %s." % ", ".join(missing)
+        if api < 33:
+            text += " Keep the Channel rack's group filter on \"All\" so channels line up."
+        text += " Updating FL Studio fixes this."
+        self.note(text)
+        self.emit("alert", text)
+
+    async def send_ctx(self):
+        """Tells the room where we are in FL and which build we run."""
+        ctx = {"app": BUILD, "script": self.script_build, "fl": self.fl_version, "api": self.fl_api}
+        if self.ctx:
+            ctx.update(pattern=self.ctx["pat_name"], channel=self.ctx["ch_name"], pat=self.ctx["pat"],
+                       window=self.ctx["window"])
+        if self.ws is not None:
+            await self.server({"t": "ctx", "ctx": ctx})
+
+    def check_versions(self, people):
+        """Warns once per person whose app or FL script build differs from ours."""
+        for p in people:
+            if p["id"] == self.me:
+                continue
+            ctx = p.get("ctx") or {}
+            app = ctx.get("app")
+            script = ctx.get("script")
+            if app is None and not ctx:
+                continue  # just joined, hasn't reported yet
+            problem = None
+            if app != BUILD:
+                problem = "app build %s (yours is %d)" % (app if app is not None else "older than 4", BUILD)
+            elif script is not None and script != BUILD:
+                problem = "FL script build %s (yours is %d)" % (script, BUILD)
+            if problem is None:
+                continue
+            key = (p["id"], problem)
+            if key in self.version_warnings:
+                continue
+            self.version_warnings.add(key)
+            text = ("%s is on a different version: %s. Some sync won't work until you both run the "
+                    "same build (get the latest app, then Update MIDI scripts in FL)." % (p["name"], problem))
+            self.note(text)
+            self.emit("alert", text)
 
     # -- messages from the server ------------------------------------------------
 
@@ -170,6 +250,7 @@ class Bridge:
             self.people = {p["id"]: p["name"] for p in msg.get("people", [])}
             self.emit("room", self.room)
             asyncio.ensure_future(self.sync_clock())
+            asyncio.ensure_future(self.send_ctx())
             self.emit("people", msg.get("people", []))
             names = ", ".join(p["name"] for p in msg.get("people", []))
             self.note("Joined the room. Here now: %s" % names)
@@ -236,6 +317,7 @@ class Bridge:
         elif t == "people":
             self.people = {p["id"]: p["name"] for p in msg["people"]}
             self.apply_follow(msg["people"])
+            self.check_versions(msg["people"])
             names = ", ".join(p["name"] for p in msg["people"])
             if names != getattr(self, "_last_names", None):
                 self._last_names = names

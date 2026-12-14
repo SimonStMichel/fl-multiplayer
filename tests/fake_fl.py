@@ -12,8 +12,22 @@ import types
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "fl_scripts", "device_FLMultiplayer.py")
 
 
+def _limit(module, max_args):
+    """Makes functions raise TypeError on extra arguments, as older FL does."""
+    for name, n in max_args.items():
+        fn = getattr(module, name)
+
+        def strict(*a, _fn=fn, _n=n, _name=name):
+            if len(a) > _n:
+                raise TypeError("%s() takes at most %d arguments (%d given)" % (_name, _n, len(a)))
+            return _fn(*a)
+        setattr(module, name, strict)
+
+
 class FakeFL:
-    def __init__(self, n_tracks=4, n_channels=3, n_patterns=2, plugin_params=8):
+    def __init__(self, n_tracks=4, n_channels=3, n_patterns=2, plugin_params=8, api=37, version="25.2.4.4960"):
+        self.api = api  # scripting API version; older ones reject newer arguments like FL does
+        self.version = version
         self.tempo = 140000  # FL reports tempo * 1000
         self.tracks = [{"vol": 0.8, "pan": 0.0, "mute": False, "name": "Insert %d" % i, "color": 0}
                        for i in range(n_tracks)]
@@ -57,7 +71,7 @@ class FakeFL:
         m["device"] = device
 
         general = types.ModuleType("general")
-        general.getVersion = lambda: 37
+        general.getVersion = lambda: fl.api
         general.getRecPPQ = lambda: 96
 
         def processRECEvent(event, value, flags):
@@ -135,6 +149,7 @@ class FakeFL:
         ui.miDisplayRect = lambda a, b, ms, flags=0: fl.flashes.append(("mix", a))
         ui.crDisplayRect = lambda l, t, w, h, ms, flags=0: fl.flashes.append(("ch", t))
         ui.getFocusedFormCaption = lambda: "Mixer"
+        ui.getVersion = lambda mode=4: fl.version
         m["ui"] = ui
 
         tr = types.ModuleType("transport")
@@ -161,6 +176,14 @@ class FakeFL:
             get(index, slot, g)["params"][p] = v
         pl.setParamValue = setParamValue
         m["plugins"] = pl
+        if fl.api < 33:  # no useGlobalIndex on channel functions
+            _limit(ch, {"getChannelVolume": 2, "setChannelVolume": 3, "getChannelPan": 1, "setChannelPan": 3,
+                        "getChannelPitch": 2, "setChannelPitch": 4, "isChannelMuted": 1, "muteChannel": 2,
+                        "getChannelName": 1, "setChannelName": 2, "getChannelColor": 1, "setChannelColor": 2,
+                        "getTargetFxTrack": 1, "setTargetFxTrack": 2, "getGridBit": 2, "setGridBit": 3})
+        if fl.api < 26:  # no useGlobalIndex on plugin functions
+            _limit(pl, {"isValid": 2, "getPluginName": 3, "getParamCount": 2, "getParamName": 3,
+                        "getParamValue": 3, "setParamValue": 5})
         return m
 
     def _load(self):

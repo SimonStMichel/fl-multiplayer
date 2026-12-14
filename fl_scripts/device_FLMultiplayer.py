@@ -22,6 +22,29 @@ import plugins
 import transport
 import ui
 
+# Bump together with BUILD in bridge/flm_bridge.py whenever either changes.
+SCRIPT_BUILD = 4
+
+# FL's scripting API version. Newer FL versions take an extra "global index"
+# argument on channel (API 33) and plugin (API 26) functions; older ones raise
+# TypeError if we pass it. Without it, older FL numbers channels within the
+# current channel group, which is the same thing when the "All" group is shown.
+API = general.getVersion()
+CH_G = (True,) if API >= 33 else ()
+CH_ALL = API >= 33
+PL_G = (True,) if API >= 26 else ()
+
+
+def fl_version():
+    try:
+        return str(ui.getVersion())
+    except Exception:
+        return "?"
+
+
+def hello():
+    return "hello" + SEP + str(API) + SEP + str(SCRIPT_BUILD) + SEP + fl_version()
+
 # ---------------------------------------------------------------------------
 # Tunables
 # ---------------------------------------------------------------------------
@@ -126,7 +149,7 @@ def receive_sysex(data):
 def plugin_meta(index, slot):
     try:
         if slot < 0:
-            return clean(plugins.getPluginName(index, -1, False, True))
+            return clean(plugins.getPluginName(index, -1, False, *PL_G))
         return clean(plugins.getPluginName(index, slot))
     except Exception:
         return ""
@@ -170,19 +193,19 @@ def read(key):
         i = int(p[2])
         attr = p[1]
         if attr == "vol":
-            return fmt(channels.getChannelVolume(i, False, True)), ""
+            return fmt(channels.getChannelVolume(i, False, *CH_G)), ""
         if attr == "pan":
-            return fmt(channels.getChannelPan(i, True)), ""
+            return fmt(channels.getChannelPan(i, *CH_G)), ""
         if attr == "pitch":
-            return fmt(channels.getChannelPitch(i, 0, True)), ""
+            return fmt(channels.getChannelPitch(i, 0, *CH_G)), ""
         if attr == "mute":
-            return fmt(channels.isChannelMuted(i, True)), ""
+            return fmt(channels.isChannelMuted(i, *CH_G)), ""
         if attr == "name":
-            return fmt(channels.getChannelName(i, True)), ""
+            return fmt(channels.getChannelName(i, *CH_G)), ""
         if attr == "color":
-            return fmt(channels.getChannelColor(i, True)), ""
+            return fmt(channels.getChannelColor(i, *CH_G)), ""
         if attr == "fx":
-            return fmt(channels.getTargetFxTrack(i, True)), ""
+            return fmt(channels.getTargetFxTrack(i, *CH_G)), ""
     if kind == "pat":
         i = int(p[2])
         if p[1] == "name":
@@ -197,14 +220,14 @@ def read(key):
             return fmt(playlist.getTrackColor(i)), ""
     if kind == "step":  # step sequencer: step.<pattern>.<channel>.<position>
         pat, ch, pos = int(p[1]), int(p[2]), int(p[3])
-        if pat != patterns.patternNumber() or ch >= channels.channelCount(True):
+        if pat != patterns.patternNumber() or ch >= channels.channelCount(CH_ALL):
             return None  # FL only exposes the steps of the pattern that's open
-        return fmt(bool(channels.getGridBit(ch, pos, True))), ""
+        return fmt(bool(channels.getGridBit(ch, pos, *CH_G))), ""
     if kind == "pc":  # channel plugin parameter: pc.<channel>.<param>
         i, param = int(p[1]), int(p[2])
-        if not plugins.isValid(i, -1, True):
+        if not plugins.isValid(i, -1, *PL_G):
             return None
-        return fmt(plugins.getParamValue(param, i, -1, True)), plugin_meta(i, -1)
+        return fmt(plugins.getParamValue(param, i, -1, *PL_G)), plugin_meta(i, -1)
     if kind == "pm":  # mixer effect parameter: pm.<track>.<slot>.<param>
         t, s, param = int(p[1]), int(p[2]), int(p[3])
         if not plugins.isValid(t, s):
@@ -233,23 +256,23 @@ def write(key, value, meta):
             mixer.setTrackColor(i, int(value))
     elif kind == "ch":
         i = int(p[2])
-        if i >= channels.channelCount(True):
+        if i >= channels.channelCount(CH_ALL):
             return
         attr = p[1]
         if attr == "vol":
-            channels.setChannelVolume(i, float(value), midi.PIM_None, True)
+            channels.setChannelVolume(i, float(value), midi.PIM_None, *CH_G)
         elif attr == "pan":
-            channels.setChannelPan(i, float(value), midi.PIM_None, True)
+            channels.setChannelPan(i, float(value), midi.PIM_None, *CH_G)
         elif attr == "pitch":
-            channels.setChannelPitch(i, float(value), 0, midi.PIM_None, True)
+            channels.setChannelPitch(i, float(value), 0, midi.PIM_None, *CH_G)
         elif attr == "mute":
-            channels.muteChannel(i, int(value), True)
+            channels.muteChannel(i, int(value), *CH_G)
         elif attr == "name":
-            channels.setChannelName(i, value, True)
+            channels.setChannelName(i, value, *CH_G)
         elif attr == "color":
-            channels.setChannelColor(i, int(value), True)
+            channels.setChannelColor(i, int(value), *CH_G)
         elif attr == "fx":
-            channels.setTargetFxTrack(i, int(value), True)
+            channels.setTargetFxTrack(i, int(value), *CH_G)
     elif kind == "pat":
         i = int(p[2])
         ensure_pattern(i)
@@ -269,13 +292,13 @@ def write(key, value, meta):
         if pat != patterns.patternNumber():
             # Apply when this person opens that pattern.
             pending_steps.setdefault(pat, {})[key] = value
-        elif ch < channels.channelCount(True):
-            channels.setGridBit(ch, pos, value == "1", True)
+        elif ch < channels.channelCount(CH_ALL):
+            channels.setGridBit(ch, pos, value == "1", *CH_G)
     elif kind == "pc":
         i, param = int(p[1]), int(p[2])
         # Only apply if the same plugin sits in this channel here.
-        if plugins.isValid(i, -1, True) and plugin_meta(i, -1) == meta:
-            plugins.setParamValue(float(value), param, i, -1, midi.PIM_None, True)
+        if plugins.isValid(i, -1, *PL_G) and plugin_meta(i, -1) == meta:
+            plugins.setParamValue(float(value), param, i, -1, midi.PIM_None, *PL_G)
     elif kind == "pm":
         t, s, param = int(p[1]), int(p[2]), int(p[3])
         if plugins.isValid(t, s) and plugin_meta(t, s) == meta:
@@ -317,16 +340,16 @@ def describe(key, value):
         if p[0] == "mix":
             return "%s %s" % (mixer.getTrackName(int(p[2])), LABELS.get(p[1], p[1]))
         if p[0] == "ch":
-            return "%s %s" % (channels.getChannelName(int(p[2]), True), LABELS.get(p[1], p[1]))
+            return "%s %s" % (channels.getChannelName(int(p[2]), *CH_G), LABELS.get(p[1], p[1]))
         if p[0] == "pat":
             return "Pattern %s %s" % (p[2], LABELS.get(p[1], p[1]))
         if p[0] == "pl":
             return "Playlist track %s %s" % (p[2], LABELS.get(p[1], p[1]))
         if p[0] == "step":
-            return "%s step %d" % (channels.getChannelName(int(p[2]), True), int(p[3]) + 1)
+            return "%s step %d" % (channels.getChannelName(int(p[2]), *CH_G), int(p[3]) + 1)
         if p[0] == "pc":
-            return "%s: %s" % (plugins.getPluginName(int(p[1]), -1, False, True),
-                               plugins.getParamName(int(p[2]), int(p[1]), -1, True))
+            return "%s: %s" % (plugins.getPluginName(int(p[1]), -1, False, *PL_G),
+                               plugins.getParamName(int(p[2]), int(p[1]), -1, *PL_G))
         if p[0] == "pm":
             return "%s: %s" % (plugins.getPluginName(int(p[1]), int(p[2])),
                                plugins.getParamName(int(p[3]), int(p[1]), int(p[2])))
@@ -372,7 +395,7 @@ def show_playing(author, ch):
         return
     last_flash[target] = idle_ticks
     try:
-        ui.setHintMsg("%s is playing %s" % (author, channels.getChannelName(ch, True)))
+        ui.setHintMsg("%s is playing %s" % (author, channels.getChannelName(ch, *CH_G)))
         ui.crDisplayRect(0, ch, 16, 1, FLASH_MS)
     except Exception:
         pass
@@ -431,7 +454,7 @@ def build_keys():
     for i in range(mixer.trackCount()):
         for attr in ("vol", "pan", "mute", "name", "color"):
             k.append("mix.%s.%d" % (attr, i))
-    for i in range(channels.channelCount(True)):
+    for i in range(channels.channelCount(CH_ALL)):
         for attr in ("vol", "pan", "pitch", "mute", "name", "color", "fx"):
             k.append("ch.%s.%d" % (attr, i))
     for i in range(1, patterns.patternCount() + 1):
@@ -442,13 +465,13 @@ def build_keys():
         k.append("pl.color.%d" % i)
     pat = patterns.patternNumber()
     steps = min(patterns.getPatternLength(pat) * 4, MAX_STEPS)
-    for ch in range(channels.channelCount(True)):
+    for ch in range(channels.channelCount(CH_ALL)):
         for pos in range(steps):
             k.append("step.%d.%d.%d" % (pat, ch, pos))
-    for i in range(channels.channelCount(True)):
+    for i in range(channels.channelCount(CH_ALL)):
         try:
-            if plugins.isValid(i, -1, True):
-                n = min(plugins.getParamCount(i, -1, True), MAX_PARAMS)
+            if plugins.isValid(i, -1, *PL_G):
+                n = min(plugins.getParamCount(i, -1, *PL_G), MAX_PARAMS)
                 for param in range(n):
                     k.append("pc.%d.%d" % (i, param))
         except Exception:
@@ -510,9 +533,9 @@ def send_context():
     global last_ctx
     try:
         pat = patterns.patternNumber()
-        ch = channels.selectedChannel(True, 0, True)
+        ch = channels.selectedChannel(True, 0, CH_ALL)
         name_p = patterns.getPatternName(pat)
-        name_c = channels.getChannelName(ch, True) if ch >= 0 else ""
+        name_c = channels.getChannelName(ch, *CH_G) if ch >= 0 else ""
         ppq = general.getRecPPQ()
     except Exception:
         return
@@ -535,7 +558,7 @@ def handle(text):
     parts = text.split(SEP)
     cmd = parts[0]
     if cmd == "ping":
-        send("hello" + SEP + str(general.getVersion()))
+        send(hello())
     elif cmd == "set" and len(parts) >= 3:
         key, value = parts[1], parts[2]
         meta = parts[3] if len(parts) > 3 else ""
@@ -554,8 +577,8 @@ def handle(text):
         # A collaborator's keyboard: play it on the channel they have selected.
         ch, note, vel = int(parts[1]), int(parts[2]), int(parts[3])
         author = parts[4] if len(parts) > 4 else ""
-        if ch < 0 or ch >= channels.channelCount(True):
-            ch = channels.selectedChannel(False, 0, True)
+        if ch < 0 or ch >= channels.channelCount(CH_ALL):
+            ch = channels.selectedChannel(False, 0, CH_ALL)
         channels.midiNoteOn(ch, note, vel)
         if vel and author:
             show_playing(author, ch)
@@ -594,7 +617,7 @@ def handle(text):
 
 def OnInit():
     print("FL Multiplayer script loaded. Output port assigned: %s. Waiting for the app..." % device.isAssigned())
-    send("hello" + SEP + str(general.getVersion()))
+    send(hello())
 
 
 def OnDeInit():
@@ -618,7 +641,7 @@ def OnIdle():
         # can be lost if the output port wasn't ready yet.
         idle_ticks += 1
         if idle_ticks % 100 == 0:
-            send("hello" + SEP + str(general.getVersion()))
+            send(hello())
         return
     global last_pattern
     idle_ticks += 1
@@ -647,7 +670,7 @@ def OnProjectLoad(status):
         linked = False
         known.clear()
     elif status == 100:  # loaded OK: ask the bridge to sync us again
-        send("hello" + SEP + str(general.getVersion()))
+        send(hello())
 
 
 def OnRefresh(flags):
