@@ -56,7 +56,8 @@ class Bridge:
         self.pending = {}    # key -> value we sent and haven't seen echoed yet
         self.fl_ready = False
         self.synced = False
-        self.ctx = None      # dict from FL: pat, ch, pat_name, ch_name, ppq
+        self.ctx = None      # dict from FL: pat, ch, pat_name, ch_name, ppq, window
+        self.people = {}     # client id -> name, to label others' changes in FL
         self.events = []     # human-readable log, also used by tests
         self.room = None
         self.fatal = None    # set when the server refuses us (bad code): stop retrying
@@ -130,9 +131,10 @@ class Bridge:
             await self.server({"t": "set", "key": key, "value": value, "meta": meta})
         elif cmd == "ctx" and len(parts) >= 6:
             self.ctx = {"pat": parts[1], "ch": parts[2], "pat_name": parts[3],
-                        "ch_name": parts[4], "ppq": parts[5]}
+                        "ch_name": parts[4], "ppq": parts[5], "window": parts[6] if len(parts) > 6 else ""}
             self.write_pull()
-            await self.server({"t": "ctx", "ctx": {"pattern": parts[3], "channel": parts[4]}})
+            await self.server({"t": "ctx", "ctx": {"pattern": parts[3], "channel": parts[4],
+                                                   "window": self.ctx["window"]}})
         elif cmd == "bye":
             self.fl_ready = False
             self.synced = False
@@ -151,6 +153,7 @@ class Bridge:
             self.welcomed = True
             self.synced = False
             self.room = msg.get("room", self.room)
+            self.people = {p["id"]: p["name"] for p in msg.get("people", [])}
             self.emit("room", self.room)
             self.emit("people", msg.get("people", []))
             names = ", ".join(p["name"] for p in msg.get("people", []))
@@ -173,7 +176,7 @@ class Bridge:
                 # Our newer edit is on its way and the server will order it after this one.
                 return
             if self.synced:
-                self.fl("set", key, value, meta)
+                self.fl("set", key, value, meta, self.people.get(msg.get("by"), ""))
         elif t == "notes":
             key = msg["key"]
             self.notes[key] = msg
@@ -184,9 +187,11 @@ class Bridge:
                 self.emit("alert", text)
             self.write_pull()
         elif t == "people":
-            names = ", ".join(
-                p["name"] + (" (%s)" % p["ctx"].get("pattern", "") if p.get("ctx") else "") for p in msg["people"])
-            self.note("In the room: %s" % names)
+            self.people = {p["id"]: p["name"] for p in msg["people"]}
+            names = ", ".join(p["name"] for p in msg["people"])
+            if names != getattr(self, "_last_names", None):
+                self._last_names = names
+                self.note("In the room: %s" % names)
             self.emit("people", msg["people"])
         elif t == "project":
             path = os.path.join(self.received, os.path.basename(msg["name"]))

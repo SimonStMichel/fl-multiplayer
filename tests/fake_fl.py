@@ -28,6 +28,8 @@ class FakeFL:
         self.pl_tracks = [{"name": "Track %d" % i, "color": 0} for i in range(1, 6)]
         self.selected_channel = 0
         self.sent = []  # SysEx messages the script sent
+        self.hints = []
+        self.flashes = []
         self.script = self._load()
 
     # -- build fake modules -------------------------------------------------
@@ -119,6 +121,13 @@ class FakeFL:
         pl_mod.setTrackColor = lambda i, c: fl.pl_tracks[i - 1].__setitem__("color", c)
         m["playlist"] = pl_mod
 
+        ui = types.ModuleType("ui")
+        ui.setHintMsg = lambda msg: fl.hints.append(msg)
+        ui.miDisplayRect = lambda a, b, ms, flags=0: fl.flashes.append(("mix", a))
+        ui.crDisplayRect = lambda l, t, w, h, ms, flags=0: fl.flashes.append(("ch", t))
+        ui.getFocusedFormCaption = lambda: "Mixer"
+        m["ui"] = ui
+
         pl = types.ModuleType("plugins")
 
         def get(index, slot=-1, g=False):
@@ -126,6 +135,7 @@ class FakeFL:
         pl.isValid = lambda index, slot=-1, g=False: get(index, slot, g) is not None
         pl.getPluginName = lambda index, slot=-1, user=False, g=False: get(index, slot, g)["name"]
         pl.getParamCount = lambda index, slot=-1, g=False: len(get(index, slot, g)["params"])
+        pl.getParamName = lambda p, index, slot=-1, g=False: "Param %d" % p
         pl.getParamValue = lambda p, index, slot=-1, g=False: get(index, slot, g)["params"][p]
 
         def setParamValue(v, p, index, slot=-1, pick=0, g=False):
@@ -135,7 +145,7 @@ class FakeFL:
         return m
 
     def _load(self):
-        saved = {k: sys.modules.get(k) for k in ("midi", "device", "general", "mixer", "channels", "patterns", "plugins", "playlist")}
+        saved = {k: sys.modules.get(k) for k in ("midi", "device", "general", "mixer", "channels", "patterns", "plugins", "playlist", "ui")}
         sys.modules.update(self._modules())
         try:
             spec = importlib.util.spec_from_file_location("flm_device_%d" % id(self), SCRIPT)

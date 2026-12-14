@@ -19,6 +19,7 @@ import mixer
 import patterns
 import playlist
 import plugins
+import ui
 
 # ---------------------------------------------------------------------------
 # Tunables
@@ -56,6 +57,8 @@ last_ctx = ""
 publishing = False  # True while doing a full "publish" scan
 pending_steps = {}  # pattern -> {key: value}: steps for patterns that aren't open here
 last_pattern = -1
+last_flash = {}     # highlight target -> idle tick it was last shown
+FLASH_MS = 1500
 
 
 def clean(text):
@@ -283,6 +286,68 @@ def apply_pending_steps(pat):
             print("FLM: could not apply", key, e)
 
 
+LABELS = {"vol": "volume", "pan": "pan", "mute": "mute", "name": "name", "color": "color",
+          "pitch": "pitch", "fx": "mixer track"}
+
+
+def describe(key, value):
+    """A short, FL-style description of a change, for the hint bar."""
+    p = key.split(".")
+    try:
+        if p[0] == "tempo":
+            return "Tempo %.2f" % (float(value) / 1000)
+        if p[0] == "mix":
+            return "%s %s" % (mixer.getTrackName(int(p[2])), LABELS.get(p[1], p[1]))
+        if p[0] == "ch":
+            return "%s %s" % (channels.getChannelName(int(p[2]), True), LABELS.get(p[1], p[1]))
+        if p[0] == "pat":
+            return "Pattern %s %s" % (p[2], LABELS.get(p[1], p[1]))
+        if p[0] == "pl":
+            return "Playlist track %s %s" % (p[2], LABELS.get(p[1], p[1]))
+        if p[0] == "step":
+            return "%s step %d" % (channels.getChannelName(int(p[2]), True), int(p[3]) + 1)
+        if p[0] == "pc":
+            return "%s: %s" % (plugins.getPluginName(int(p[1]), -1, False, True),
+                               plugins.getParamName(int(p[2]), int(p[1]), -1, True))
+        if p[0] == "pm":
+            return "%s: %s" % (plugins.getPluginName(int(p[1]), int(p[2])),
+                               plugins.getParamName(int(p[3]), int(p[1]), int(p[2])))
+    except Exception:
+        pass
+    return key
+
+
+def show_activity(author, key, value):
+    """Shows a collaborator's change the way FL shows a controller's: hint bar + highlight."""
+    if not author:
+        return
+    try:
+        ui.setHintMsg("%s: %s" % (author, describe(key, value)))
+    except Exception:
+        pass
+    p = key.split(".")
+    target = None
+    try:
+        if p[0] == "mix":
+            target = ("mix", int(p[2]))
+        elif p[0] in ("ch", "pc"):
+            target = ("ch", int(p[2] if p[0] == "ch" else p[1]))
+        elif p[0] == "step":
+            target = ("ch", int(p[2]))
+        elif p[0] == "pm":
+            target = ("mix", int(p[1]))
+        if target is None or idle_ticks - last_flash.get(target, -999) < 10:
+            return
+        last_flash[target] = idle_ticks
+        if target[0] == "mix":
+            ui.miDisplayRect(target[1], target[1], FLASH_MS)
+        else:
+            # Rows are global channel indexes: right when the rack shows "All" (the default).
+            ui.crDisplayRect(0, target[1], 16, 1, FLASH_MS)
+    except Exception:
+        pass
+
+
 def build_keys():
     global keys
     k = ["tempo"]
@@ -374,7 +439,11 @@ def send_context():
         ppq = general.getRecPPQ()
     except Exception:
         return
-    ctx = SEP.join(("ctx", str(pat), str(ch), clean(name_p), clean(name_c), str(ppq)))
+    try:
+        window = ui.getFocusedFormCaption()
+    except Exception:
+        window = ""
+    ctx = SEP.join(("ctx", str(pat), str(ch), clean(name_p), clean(name_c), str(ppq), clean(window)))
     if ctx != last_ctx:
         last_ctx = ctx
         send(ctx)
@@ -393,8 +462,11 @@ def handle(text):
     elif cmd == "set" and len(parts) >= 3:
         key, value = parts[1], parts[2]
         meta = parts[3] if len(parts) > 3 else ""
+        author = parts[4] if len(parts) > 4 else ""
         try:
             write(key, value, meta)
+            if linked:
+                show_activity(author, key, value)
             got = read(key)
             # Remember what FL actually holds now, so we don't echo it back.
             if got is not None:

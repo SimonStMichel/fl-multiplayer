@@ -269,3 +269,19 @@ def test_playlist_track_names_sync(run):
         await settle()
         assert b.fl.pl_tracks[2]["name"] == "Vocals"
     run(body)
+
+
+def test_collaborator_changes_show_in_fl_hint_and_highlight(run):
+    async def body(join, settle, server):
+        a = await join("A")
+        b = await join("B")
+        b.fl.hints.clear()
+        a.fl.tracks[2]["vol"] = 0.42
+        a.fl.channels[1]["pan"] = 0.5
+        await settle()
+        assert any(h.startswith("A: Insert 2 volume") for h in b.fl.hints)
+        assert ("mix", 2) in b.fl.flashes and ("ch", 1) in b.fl.flashes
+        assert not a.fl.flashes  # your own edits don't flash on your screen
+        people = server.rooms["JAM"].clients.values()
+        assert all(c.ctx.get("window") == "Mixer" for c in people)
+    run(body)

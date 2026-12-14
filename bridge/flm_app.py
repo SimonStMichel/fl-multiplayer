@@ -485,11 +485,12 @@ class App:
             self.fl_status.config(text="FL Studio: connected ✓" if payload else
                                   "FL Studio: waiting. Open FL Studio (or restart it).")
         elif kind == "people":
-            names = []
+            lines = []
             for p in payload:
-                where = (p.get("ctx") or {}).get("pattern")
-                names.append(p["name"] + (" (in %s)" % where if where else ""))
-            self.people_label.config(text="In the room: " + ", ".join(names))
+                ctx = p.get("ctx") or {}
+                where = " · ".join(x for x in (ctx.get("window"), ctx.get("pattern")) if x)
+                lines.append("● %s%s" % (p["name"], "  —  " + where if where else ""))
+            self.people_label.config(text="In the room:\n" + "\n".join(lines))
         elif kind == "alert":
             self.alert.config(text=payload + "  (click to hide)")
             self.alert.pack(fill="x", pady=(4, 4), before=self.log)

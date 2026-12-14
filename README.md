@@ -24,7 +24,8 @@ so those sync in a different way (see "What syncs").
 | Plugin knobs (channel plugins and mixer effects, first 512 parameters) | Live, only when both people have the same plugin in that spot |
 | Notes in a pattern | One click: **FLM Push notes** in the piano roll sends them, **FLM Pull notes** loads them |
 | Playlist clips, new channels/plugins, samples, automation clips | Share the project again, everyone reopens it |
-| Who's in the room and which pattern they're on | Live, in the bridge window |
+| Who's in the room, which FL window and pattern they're in | Live, in the app |
+| What your friend just changed | Inside FL, like a hardware controller: their name and the change in FL's hint bar, and FL's highlight box on the mixer track or channel they touched |
 
 Edits to the same knob at the same moment end the same for everyone: the server's order decides
 (last write wins).
