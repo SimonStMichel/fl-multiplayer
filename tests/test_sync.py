@@ -372,3 +372,24 @@ def test_tempo_both_ways_including_decimals(run):
         await settle()
         assert a.fl.tempo == 90000
     run(body)
+
+
+def test_older_fl_still_syncs_channels_and_plugins(run):
+    """FL before scripting API 33 has no 'global index' argument on channel calls."""
+    async def body(join, settle, server):
+        a = await join("A")  # current FL
+        b = await join("B", api=25, version="21.2.3.4004")
+        b.fl.channels[1]["vol"] = 0.41
+        b.fl.channels[2]["name"] = "Kick"
+        a.fl.ch_plugins[0]["params"][2] = 0.7
+        a.fl.steps[(1, 0, 4)] = True
+        await settle()
+        assert a.fl.channels[1]["vol"] == 0.41
+        assert a.fl.channels[2]["name"] == "Kick"
+        assert b.fl.ch_plugins[0]["params"][2] == 0.7
+        assert b.fl.steps.get((1, 0, 4)) is True
+        assert b.bridge.fl_version == "21.2.3.4004" and b.bridge.fl_api == 25
+        # A's people list shows B's FL version
+        ctx = {c.name: c.ctx for c in server.rooms["JAM"].clients.values()}
+        assert ctx["B"]["fl"] == "21.2.3.4004" and ctx["B"]["app"] == flm_bridge.BUILD
+    run(body)

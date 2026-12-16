@@ -35,6 +35,21 @@ open the piano roll, click the **wrench (Tools) menu > Scripting > FLM Push note
 Your friends get a yellow alert; they open the same pattern and channel's piano roll and run
 **FLM Pull notes**.
 
+## FL Studio versions
+
+Everyone can use a different FL Studio version. The room's people list shows
+each person's FL version and app build, and the app warns if yours is too old
+for something:
+
+| FL scripting API (shown when FL connects) | What changes |
+| --- | --- |
+| 33 or newer | Everything works. |
+| 26 to 32 | Everything works, but keep the Channel rack's group filter on "All" so channels line up. |
+| 13 to 25 | Same, and plugin knobs use the older lookup. |
+| older than 13 | No highlights; below 8 no plugin knobs, below 7 no tempo sync, below 4 no Play together. |
+
+Everyone should run the same app build. If someone's is different, the app says so.
+
 ## If something doesn't work
 
 - "FL Studio: waiting": restart FL Studio with FL Multiplayer already open, and check step 3.

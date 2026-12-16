@@ -69,6 +69,9 @@ python bridge/flm_app.py                             # terminal 2: the app (Adva
   already uses, since FL's embedded Python doesn't ship the full standard library everywhere.
 - **The SysEx format lives in two places:** `bridge/protocol.py` and the controller script.
   Keep them in step.
+- **App and FL script builds:** when the app and the FL script must match, bump `BUILD` in
+  `bridge/flm_bridge.py` and `SCRIPT_BUILD` in the FL script. The app warns people on a
+  different build.
 - **Protocol changes:** if the server must understand something new, bump `SERVER_VERSION` in
   `server/flm_server.py` and `NEEDS_SERVER_VERSION` in `bridge/flm_bridge.py`.
 - **The app is for non-technical musicians.** Messages in the app should be plain language,

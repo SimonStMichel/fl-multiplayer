@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import flm_bridge  # noqa: E402
-from flm_bridge import DEFAULT_HOME, FROM_FL, TO_FL, Bridge, MidiLink, fl_settings_dir, run_bridge  # noqa: E402
+from flm_bridge import BUILD, DEFAULT_HOME, FROM_FL, TO_FL, Bridge, MidiLink, fl_settings_dir, run_bridge  # noqa: E402
 from version import __version__  # noqa: E402
 
 APP_NAME = "FL Multiplayer"
@@ -164,7 +164,7 @@ class App:
         self.session = None
         self.link = None
 
-        root.title("%s %s" % (APP_NAME, __version__))
+        root.title("%s %s  (build %d)" % (APP_NAME, __version__, BUILD))
         root.minsize(460, 560)
         root.geometry("480x620")
         style = ttk.Style()
@@ -523,7 +523,11 @@ class App:
             for p in payload:
                 ctx = p.get("ctx") or {}
                 where = " · ".join(x for x in (ctx.get("window"), ctx.get("pattern")) if x)
-                lines.append("● %s%s" % (p["name"], "  —  " + where if where else ""))
+                build = ctx.get("app")
+                tag = "  (build %s)" % build if build is not None else "  (old build)" if ctx else ""
+                if ctx.get("fl"):
+                    tag += "  FL %s" % ".".join(str(ctx["fl"]).split(".")[:3])
+                lines.append("● %s%s%s" % (p["name"], tag, "  —  " + where if where else ""))
             self.people_label.config(text="In the room:\n" + "\n".join(lines))
             self.people_list = payload
             me = self.bridge.me if self.bridge else None
@@ -756,8 +760,8 @@ def main():
             sys.stderr = log
     except OSError:
         pass
-    print("%s %s on %s %s, Python %s" % (APP_NAME, __version__, platform.system(), platform.release(),
-                                         platform.python_version()), flush=True)
+    print("%s %s (build %d) on %s %s, Python %s" % (APP_NAME, __version__, BUILD, platform.system(),
+                                                    platform.release(), platform.python_version()), flush=True)
     root = tk.Tk()
     App(root)
     root.mainloop()

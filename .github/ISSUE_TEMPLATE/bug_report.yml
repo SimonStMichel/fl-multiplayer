@@ -48,7 +48,7 @@ body:
     attributes:
       label: FL Multiplayer version
       description: Shown in the app's window title.
-      placeholder: e.g. 0.1.0-alpha
+      placeholder: e.g. 0.1.0-alpha (build 4)
     validations:
       required: true
   - type: dropdown

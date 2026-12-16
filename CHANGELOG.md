@@ -25,7 +25,10 @@ First public alpha.
 - Notes sync through the **FLM Push notes** and **FLM Pull notes** piano roll scripts, with an
   alert in the app when there's something to pull.
 - Room server with Docker, Docker Compose, Traefik and Fly.io setups. Rooms survive restarts.
-- The app warns when the room server is older than it needs.
+- The app warns when the room server is older than it needs, when FL Studio is too old for some
+  features, and when someone in the room runs a different app or FL script build.
+- Works with older FL Studio versions (channel and plugin values no longer fail on older
+  scripting APIs).
 - Automatic builds of both apps on GitHub Actions; tagged versions publish a release.
 
 ### Known limits
