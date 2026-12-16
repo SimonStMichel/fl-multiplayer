@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest something that would make jamming together better.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the situation in your session, not just the feature.
+      placeholder: When my friend adds a new channel, I have to ...
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, other tools that do this well, links.

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 # A newer push cancels an older build still running (Mac minutes cost 10x on private repos).
 concurrency:
@@ -69,8 +69,44 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}.zip
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+
+  # On a version tag (v0.1.0-alpha, v0.2.0, ...): publish a GitHub release with both apps and
+  # the matching CHANGELOG.md section as its notes. Tags containing "-" become pre-releases.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          files: ${{ matrix.artifact }}.zip
+          path: dist
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            /^## \[/ { if (found) exit; if (index($0, "[" v "]")) { found=1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then echo "No CHANGELOG.md section for $version." > notes.md; fi
+          cat >> notes.md <<'NOTES'
+
+          ### Download
+          - **Windows:** `FL-Multiplayer-Windows.zip` (also install [loopMIDI](https://www.tobias-erichsen.de/software/loopmidi.html))
+          - **macOS:** `FL-Multiplayer-Mac.zip` (right-click the app > Open the first time)
+
+          Then follow the [Quickstart](https://github.com/${{ github.repository }}#quickstart).
+          NOTES
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          cat notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: FL Multiplayer ${{ github.ref_name }}
+          body_path: notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS.txt

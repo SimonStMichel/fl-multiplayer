@@ -6,3 +6,9 @@ rooms/
 build/
 dist/
 *.spec
+.venv/
+venv/
+.env
+.DS_Store
+Thumbs.db
+*.log
