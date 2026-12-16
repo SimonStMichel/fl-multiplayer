@@ -65,7 +65,7 @@ jobs:
       - name: Package (Mac)
         if: runner.os == 'macOS'
         run: cd dist && ditto -c -k --keepParent "FL Multiplayer.app" "../${{ matrix.artifact }}.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}.zip
