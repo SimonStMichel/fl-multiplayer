@@ -102,7 +102,7 @@ jobs:
           NOTES
           (cd dist && sha256sum *.zip > SHA256SUMS.txt)
           cat notes.md
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           name: FL Multiplayer ${{ github.ref_name }}
           body_path: notes.md
